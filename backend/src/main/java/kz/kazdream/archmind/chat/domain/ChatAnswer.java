@@ -16,7 +16,8 @@ public record ChatAnswer(
         VerifiedDiagram diagram,
         ProjectionAvailability projectionAvailability,
         PathAvailability pathAvailability,
-        List<CitedPassage> passages) {
+        List<CitedPassage> passages,
+        RefusalDiagnostics diagnostics) {
 
     public ChatAnswer {
         evidence = List.copyOf(evidence);
@@ -30,7 +31,7 @@ public record ChatAnswer(
             ChatAnswerStatus status,
             String answer,
             List<ChatEvidence> evidence) {
-        this(sessionId, messageId, mode, status, answer, evidence, null, null, null, List.of());
+        this(sessionId, messageId, mode, status, answer, evidence, null, null, null, List.of(), null);
     }
 
     public ChatAnswer(
@@ -41,6 +42,6 @@ public record ChatAnswer(
             String answer,
             List<ChatEvidence> evidence,
             VerifiedDiagram diagram) {
-        this(sessionId, messageId, mode, status, answer, evidence, diagram, null, null, List.of());
+        this(sessionId, messageId, mode, status, answer, evidence, diagram, null, null, List.of(), null);
     }
 }

@@ -133,6 +133,12 @@ single Spring Boot root resource without a separate frontend server:
 | `/#/services/{id}` | Inspect the last indexed commit, live/recent jobs, verified APIs, Kafka relations, tables, and service dependencies |
 | `/#/settings` | Select, test, save, enable, and hot-apply an LLM provider without restarting ArchMind |
 
+When chat returns `INSUFFICIENT_DATA`, the reply explains which check prevented
+an answer and lists indexing issues in the selected services. Expand
+**Unconfirmed observations** to inspect up to eight examples, each with a
+repository, commit and source range. The chat history keeps the diagnostics
+recorded for that turn.
+
 The details view derives architecture sections from verified relation and
 interaction read models. Projection-backed REST and dependency sections expose
 their availability; a non-`READY` projection is never rendered as a factual

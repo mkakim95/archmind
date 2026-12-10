@@ -276,6 +276,37 @@ describe('ChatView', () => {
     expect(wrapper.find('[data-testid="mermaid-diagram"]').exists()).toBe(false)
   })
 
+  it('explains a refusal and keeps scoped observations outside the verified answer', async () => {
+    const evidence = sourceEvidence({ confidence: 0.55 })
+    vi.mocked(askChat).mockResolvedValue({
+      sessionId: 'session', messageId: 'reply', mode: 'DIRECT', status: 'INSUFFICIENT_DATA',
+      answer: '', evidence: [], diagram: null,
+      diagnostics: {
+        reason: 'LOW_CONFIDENCE', selectedServiceCount: 2, minimumConfidence: 0.6,
+        indexingIssues: [{ serviceId: 'billing', name: 'Billing', status: 'NOT_INDEXED' }],
+        observations: [{ kind: 'DYNAMIC_TARGET', label: 'sendResource', source: evidence }],
+      },
+    })
+    const wrapper = mount(ChatView, { global })
+    await flushPromises()
+    await wrapper.get('input[value=orders]').setValue(true)
+    await wrapper.get('input[value=billing]').setValue(true)
+    await wrapper.get('textarea').setValue('Where does this call go?')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const panel = wrapper.get('.answer-panel')
+    expect(panel.text()).toContain('60%')
+    expect(panel.text()).toContain('2')
+    expect(panel.text()).toContain('Billing')
+    expect(panel.text()).toContain('NOT_INDEXED')
+    const observations = panel.get('details')
+    expect(observations.attributes('open')).toBeUndefined()
+    expect(observations.get('summary').text()).toContain('Unconfirmed observations')
+    expect(observations.text()).toContain('sendResource')
+    expect(observations.get('a').attributes('href')).toBe(evidence.url)
+    expect(panel.get('.answer-text').text()).toBe('Insufficient data for a verified answer.')
+  })
+
   it('sends the selected interface locale as the response language', async () => {
     setLocale('ru', false)
     const response = deferred<Awaited<ReturnType<typeof askChat>>>()

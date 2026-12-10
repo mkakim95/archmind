@@ -5,15 +5,18 @@ import DOMPurify from 'dompurify'
 import type { ConversationMessage } from '@/api/types'
 import { useI18n } from '@/i18n'
 import { pathAvailabilityMessageKey, projectionAvailabilityMessageKey } from '@/lib/projectionAvailability'
+import RefusalDetails from './RefusalDetails.vue'
 import CopyButton from './CopyButton.vue'
 import EvidenceList from './EvidenceList.vue'
 import MermaidDiagram from './MermaidDiagram.vue'
 
 const props = defineProps<{ message: ConversationMessage }>()
 const { t } = useI18n()
+const availability = computed(() => pathAvailabilityMessageKey(props.message.pathAvailability)
+  || projectionAvailabilityMessageKey(props.message.projectionAvailability))
 const display = computed(() => {
   const m = props.message
-  const key = pathAvailabilityMessageKey(m.pathAvailability) || projectionAvailabilityMessageKey(m.projectionAvailability)
+  const key = m.details?.diagnostics ? null : availability.value
   if (key || m.status === 'INSUFFICIENT_DATA') return [{ text: t(key || 'chat.insufficientData'), evidenceIds: [] }]
   return m.details?.passages?.length ? m.details.passages : [{ text: m.content, evidenceIds: [] }]
 })
@@ -63,6 +66,8 @@ function follow(event: MouseEvent) {
     </header>
     <div class="answer-text chat-markdown" :class="{ 'answer-text--refusal': message.status === 'INSUFFICIENT_DATA' }"
       @click="follow" v-html="html"></div>
+    <RefusalDetails v-if="message.status === 'INSUFFICIENT_DATA' && message.details?.diagnostics"
+      :diagnostics="message.details.diagnostics" :availability="availability" />
     <CopyButton :label="t('chat.copyAnswer')" :text="copyText" />
     <EvidenceList :evidence="message.evidence" :anchor-prefix="'source-' + message.id" />
     <MermaidDiagram v-if="message.details?.diagram" :diagram="message.details.diagram" />

@@ -91,7 +91,7 @@ public final class GroundingContextAssembler {
         return List.copyOf(unique.values());
     }
 
-    private static UUID serviceId(ArchitecturePathStep step) {
+    static UUID serviceId(ArchitecturePathStep step) {
         GraphVertex service = step.source().kind() == GraphVertex.Kind.SERVICE
                 ? step.source()
                 : step.target();

@@ -100,6 +100,7 @@ class GroundedChatServiceTest {
 
         assertThat(answer.mode()).isEqualTo(ChatResponseMode.DIRECT);
         assertThat(answer.status()).isEqualTo(ChatAnswerStatus.ANSWERED);
+        assertThat(answer.diagnostics()).isNull();
         assertThat(answer.answer()).isEqualTo("orders consumes resource.changed via OrdersConsumer.");
         assertThat(answer.evidence()).singleElement().satisfies(source -> {
             assertThat(source.analyzer()).isEqualTo("java-events");
@@ -260,6 +261,24 @@ class GroundedChatServiceTest {
     }
 
     @Test
+    void explainsAPathWhoseStepFailsTheConfidenceCheck() {
+        var path = path();
+        var step = path.steps().getFirst();
+        var weak = new ArchitecturePathStep(step.interactionId(), step.id(), step.source(),
+                step.interaction(), step.target(), step.confidence(), List.of(evidence(ORDERS, 0.5, "a")));
+        var partial = new RetrievedPath(path.id(), List.of(weak, path.steps().getLast()), path.score());
+        when(retrieval.retrieve(any())).thenReturn(new HybridRetrievalResponse("flow", false, 0,
+                List.of(), List.of(partial), ProjectionAvailability.READY, PathAvailability.READY));
+
+        var answer = chat.ask(new ChatCommand(null, "Explain the flow", Set.of(ORDERS, REPORTING)));
+        assertThat(answer.diagnostics().reason().name()).isEqualTo("PATH_UNVERIFIED");
+        assertThat(answer.diagnostics().observations()).singleElement().satisfies(item ->
+                assertThat(item.source().id()).isEqualTo(weak.evidence().getFirst().evidenceId()));
+        assertThat(answer.evidence()).isEmpty();
+        verify(model, never()).answer(any());
+    }
+
+    @Test
     void doesNotInvokeTheModelWhileTheSelectedProjectionIsPending() {
         when(retrieval.retrieve(any())).thenReturn(new HybridRetrievalResponse(
                 "flow",
@@ -276,6 +295,7 @@ class GroundedChatServiceTest {
         assertThat(answer.status()).isEqualTo(ChatAnswerStatus.INSUFFICIENT_DATA);
         assertThat(answer.projectionAvailability()).isEqualTo(ProjectionAvailability.PENDING);
         assertThat(answer.pathAvailability()).isEqualTo(PathAvailability.PENDING);
+        assertThat(answer.diagnostics().reason().name()).isEqualTo("PATH_UNVERIFIED");
         verify(model, never()).answer(any());
     }
 
@@ -293,6 +313,13 @@ class GroundedChatServiceTest {
         assertThat(lowConfidence.answer()).isEqualTo(GroundedChatService.INSUFFICIENT_DATA);
         assertThat(noEvidence.status()).isEqualTo(ChatAnswerStatus.INSUFFICIENT_DATA);
         assertThat(lowConfidence.evidence()).isEmpty();
+        assertThat(noEvidence.diagnostics().reason().name()).isEqualTo("NO_MATCHING_EVIDENCE");
+        assertThat(lowConfidence.diagnostics().reason().name()).isEqualTo("LOW_CONFIDENCE");
+        assertThat(lowConfidence.passages()).isEmpty();
+        assertThat(lowConfidence.diagnostics().observations()).singleElement().satisfies(item -> {
+            assertThat(item.source().confidence()).isEqualTo(0.4);
+            assertThat(item.source().commitSha()).isEqualTo("a".repeat(40));
+        });
         verify(model, never()).answer(any());
     }
 
@@ -305,6 +332,7 @@ class GroundedChatServiceTest {
 
         assertThat(answer.answer()).isEqualTo(GroundedChatService.INSUFFICIENT_DATA);
         assertThat(answer.evidence()).isEmpty();
+        assertThat(answer.diagnostics().observations()).isEmpty();
         verify(model, never()).answer(any());
     }
 
@@ -328,6 +356,7 @@ class GroundedChatServiceTest {
 
         assertThat(answer.answer()).isEqualTo(GroundedChatService.INSUFFICIENT_DATA);
         assertThat(answer.evidence()).isEmpty();
+        assertThat(answer.diagnostics().reason().name()).isEqualTo("ANSWER_UNVERIFIED");
     }
 
     @Test

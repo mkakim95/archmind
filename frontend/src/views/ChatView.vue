@@ -118,7 +118,7 @@ async function submitQuestion() {
       { id: response.messageId, role: 'ASSISTANT', content: response.answer,
         selectedServiceIds: scope, mode: response.mode, status: response.status, evidence: response.evidence,
         pathAvailability: response.pathAvailability, projectionAvailability: response.projectionAvailability,
-        details: { passages: response.passages ?? [], diagram: response.diagram } },
+        details: { passages: response.passages ?? [], diagram: response.diagram, diagnostics: response.diagnostics } },
     )
     question.value = ''
     if (!loadedId.value) {

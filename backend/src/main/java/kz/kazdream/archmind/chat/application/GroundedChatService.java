@@ -15,6 +15,12 @@ import kz.kazdream.archmind.chat.application.GroundingContextAssembler.Grounding
 import kz.kazdream.archmind.chat.application.port.in.GroundedChatUseCase;
 import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore.Citation;
 import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore;
+import kz.kazdream.archmind.chat.application.port.out.RefusalContextLookup;
+import kz.kazdream.archmind.chat.application.port.out.RefusalContextLookup.Candidate;
+import kz.kazdream.archmind.chat.domain.RefusalDiagnostics;
+import kz.kazdream.archmind.chat.domain.RefusalDiagnostics.Kind;
+import kz.kazdream.archmind.chat.domain.RefusalDiagnostics.Observation;
+import kz.kazdream.archmind.chat.domain.RefusalDiagnostics.Reason;
 import kz.kazdream.archmind.chat.domain.ChatAnswer;
 import kz.kazdream.archmind.chat.domain.ChatAnswerDetails;
 import kz.kazdream.archmind.chat.domain.ChatAnswerStatus;
@@ -29,6 +35,7 @@ import kz.kazdream.archmind.diagram.application.port.in.VerifiedDiagramUseCase;
 import kz.kazdream.archmind.diagram.domain.DiagramType;
 import kz.kazdream.archmind.diagram.domain.VerifiedDiagram;
 import kz.kazdream.archmind.linking.domain.PathAvailability;
+import kz.kazdream.archmind.linking.domain.ProjectionAvailability;
 import kz.kazdream.archmind.retrieval.application.port.in.HybridRetrievalUseCase;
 import kz.kazdream.archmind.retrieval.domain.HybridRetrievalResponse;
 import kz.kazdream.archmind.retrieval.domain.RetrievalEvidence;
@@ -45,6 +52,8 @@ public class GroundedChatService implements GroundedChatUseCase {
 
     public static final String INSUFFICIENT_DATA = GroundedAnswerComposer.INSUFFICIENT_DATA;
 
+    private static final int OBSERVATION_LIMIT = 8;
+    private final RefusalContextLookup refusalContext;
     private final HybridRetrievalUseCase retrieval;
     private final CatalogLookup catalog;
     private final ChatHistoryStore history;
@@ -65,7 +74,9 @@ public class GroundedChatService implements GroundedChatUseCase {
             ChatProperties properties,
             GroundingContextAssembler contextAssembler,
             GroundedAnswerComposer answerComposer,
+            RefusalContextLookup refusalContext,
             Clock clock) {
+        this.refusalContext = refusalContext;
         this.retrieval = retrieval;
         this.catalog = catalog;
         this.history = history;
@@ -117,6 +128,9 @@ public class GroundedChatService implements GroundedChatUseCase {
         VerifiedDiagram diagram = status == ChatAnswerStatus.ANSWERED
                 ? diagram(command, answer.relationIds())
                 : null;
+        RefusalDiagnostics diagnostics = status == ChatAnswerStatus.INSUFFICIENT_DATA
+                ? diagnostics(command.serviceIds(), retrieved, unavailableFlow, allGrounded.isEmpty())
+                : null;
         UUID assistantMessageId = history.appendAssistant(
                 turn,
                 answer.text(),
@@ -125,7 +139,7 @@ public class GroundedChatService implements GroundedChatUseCase {
                 retrieved.projectionAvailability(),
                 retrieved.pathAvailability(),
                 citations,
-                new ChatAnswerDetails(answer.passages(), diagram),
+                new ChatAnswerDetails(answer.passages(), diagram, diagnostics),
                 clock.instant());
         return new ChatAnswer(
                 turn.sessionId(),
@@ -137,7 +151,53 @@ public class GroundedChatService implements GroundedChatUseCase {
                 diagram,
                 retrieved.projectionAvailability(),
                 retrieved.pathAvailability(),
-                answer.passages());
+                answer.passages(), diagnostics);
+    }
+
+    private RefusalDiagnostics diagnostics(Set<UUID> serviceIds, HybridRetrievalResponse retrieved,
+            boolean unavailableFlow, boolean noGroundedResults) {
+        double minimum = properties.minimumEvidenceConfidence();
+        Map<UUID, Candidate> observations = new LinkedHashMap<>();
+        for (RetrievalResult result : retrieved.results()) {
+            if (serviceIds.contains(result.serviceId())) {
+                collectLowConfidence(result.title(), result.evidence(), minimum, observations);
+            }
+        }
+        for (var path : retrieved.paths()) {
+            for (var step : path.steps()) {
+                if (serviceIds.contains(GroundingContextAssembler.serviceId(step))) {
+                    collectLowConfidence(step.interaction(), step.evidence(), minimum, observations);
+                }
+            }
+        }
+
+        Reason reason;
+        if (unavailableFlow) {
+            reason = Reason.PATH_UNVERIFIED;
+        } else if (retrieved.projectionAvailability() != null
+                && retrieved.projectionAvailability() != ProjectionAvailability.READY) {
+            reason = Reason.PROJECTION_UNAVAILABLE;
+        } else if (noGroundedResults) {
+            reason = observations.isEmpty() ? Reason.NO_MATCHING_EVIDENCE : Reason.LOW_CONFIDENCE;
+        } else {
+            reason = Reason.ANSWER_UNVERIFIED;
+        }
+        // Prefer the analyzer's specific explanation when a rejected source also has a marker.
+        refusalContext.analyzerObservations(serviceIds, OBSERVATION_LIMIT)
+                .forEach(item -> observations.put(item.source().evidenceId(), item));
+        List<Observation> examples = observations.values().stream().limit(OBSERVATION_LIMIT)
+                .map(item -> new Observation(item.kind(), item.label(), view(item.source()))).toList();
+        return new RefusalDiagnostics(reason, serviceIds.size(), minimum,
+                refusalContext.indexingIssues(serviceIds), examples);
+    }
+
+    private static void collectLowConfidence(String label, List<RetrievalEvidence> evidence,
+            double minimum, Map<UUID, Candidate> observations) {
+        for (var source : evidence) {
+            if (source.confidence() < minimum && observations.size() < OBSERVATION_LIMIT) {
+                observations.putIfAbsent(source.evidenceId(), new Candidate(Kind.LOW_CONFIDENCE, label, source));
+            }
+        }
     }
 
     private static String searchContext(List<ConversationTurn> conversation) {
@@ -227,6 +287,13 @@ public class GroundedChatService implements GroundedChatUseCase {
     }
 
     private ChatEvidence view(RetrievalEvidence evidence) {
+        String url;
+        try {
+            url = sourceLinks.create(evidence.provider(), evidence.repositoryUrl(), evidence.commitSha(),
+                    evidence.filePath(), evidence.startLine(), evidence.endLine());
+        } catch (IllegalArgumentException unsupportedPath) {
+            url = null;
+        }
         return new ChatEvidence(
                 evidence.evidenceId(),
                 evidence.repositoryId(),
@@ -237,9 +304,7 @@ public class GroundedChatService implements GroundedChatUseCase {
                 evidence.commitSha(),
                 evidence.analyzer(),
                 evidence.confidence(),
-                sourceLinks.create(
-                        evidence.provider(), evidence.repositoryUrl(), evidence.commitSha(),
-                        evidence.filePath(), evidence.startLine(), evidence.endLine()));
+                url);
     }
 
     private VerifiedDiagram diagram(ChatCommand command, Set<String> relationIds) {

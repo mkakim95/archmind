@@ -248,6 +248,18 @@ export interface ChatSessionSummary {
   updatedAt: string
 }
 
+export interface RefusalDiagnostics {
+  reason: 'NO_MATCHING_EVIDENCE' | 'LOW_CONFIDENCE' | 'PATH_UNVERIFIED' | 'PROJECTION_UNAVAILABLE' | 'ANSWER_UNVERIFIED'
+  selectedServiceCount: number
+  minimumConfidence: number
+  indexingIssues: { serviceId: string; name: string; status: string }[]
+  observations: {
+    kind: 'LOW_CONFIDENCE' | 'DYNAMIC_TARGET' | 'UNSUPPORTED'
+    label: string
+    source: Evidence
+  }[]
+}
+
 export interface ConversationMessage {
   id: string
   role: 'USER' | 'ASSISTANT' | 'SYSTEM'
@@ -258,7 +270,11 @@ export interface ConversationMessage {
   selectedServiceIds: string[]
   projectionAvailability?: ProjectionAvailability | null
   pathAvailability?: PathAvailability | null
-  details?: { passages: CitedPassage[]; diagram: VerifiedDiagram | null } | null
+  details?: {
+    passages: CitedPassage[]
+    diagram: VerifiedDiagram | null
+    diagnostics?: RefusalDiagnostics | null
+  } | null
 }
 
 export interface ChatSessionHistory extends ChatSessionSummary {
@@ -268,6 +284,7 @@ export interface ChatSessionHistory extends ChatSessionSummary {
 }
 
 export interface ChatAnswer {
+  diagnostics?: RefusalDiagnostics | null
   passages?: CitedPassage[]
   sessionId: string
   messageId: string
