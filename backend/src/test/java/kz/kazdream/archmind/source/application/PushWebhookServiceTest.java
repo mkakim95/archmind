@@ -24,6 +24,7 @@ import kz.kazdream.archmind.source.application.port.out.SourceChangeEventSink;
 import kz.kazdream.archmind.source.domain.SourceChangeEvent;
 import kz.kazdream.archmind.source.domain.SourceDeliveryContext;
 import kz.kazdream.archmind.source.domain.SourceProvider;
+import kz.kazdream.archmind.source.infrastructure.gitea.GiteaPushEventParser;
 import kz.kazdream.archmind.source.infrastructure.github.GitHubPushEventParser;
 import kz.kazdream.archmind.source.infrastructure.gitlab.GitLabPushEventParser;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,7 +50,8 @@ class PushWebhookServiceTest {
         service = new PushWebhookService(
                 List.of(
                         new GitLabPushEventParser(objectMapper),
-                        new GitHubPushEventParser(objectMapper)),
+                        new GitHubPushEventParser(objectMapper),
+                        new GiteaPushEventParser(objectMapper)),
                 repositories,
                 sink,
                 Clock.fixed(Instant.parse("2026-07-21T12:00:00Z"), ZoneOffset.UTC));
@@ -102,6 +104,57 @@ class PushWebhookServiceTest {
         assertThat(event.provider()).isEqualTo(SourceProvider.GITHUB);
         assertThat(event.stableIdentity()).isEqualTo("github:42:main:" + AFTER);
         assertThat(event.repositoryUrl()).isEqualTo("https://github.com/acme/orders.git");
+    }
+
+    @Test
+    void acceptsGiteaPushesAndIgnoresNonIndexableGiteaDeliveries() {
+        when(repositories.findActiveRepository(SourceProvider.GITEA, 77, "main"))
+                .thenReturn(Optional.of(reference(SourceProvider.GITEA)));
+
+        PushWebhookResult result = service.receive(
+                SourceProvider.GITEA,
+                "push",
+                new SourceDeliveryContext("hook-9", "delivery-9"),
+                gitHubPayload(77, "refs/heads/main", BEFORE, AFTER, false));
+
+        assertThat(result.status()).isEqualTo(PushWebhookResult.Status.ACCEPTED);
+        SourceChangeEvent event = accepted.getFirst();
+        assertThat(event.provider()).isEqualTo(SourceProvider.GITEA);
+        assertThat(event.stableIdentity()).isEqualTo("gitea:77:main:" + AFTER);
+        assertThat(event.repositoryUrl()).isEqualTo("https://gitea.example.com/acme/orders.git");
+
+        assertThat(service
+                        .receive(
+                                SourceProvider.GITEA,
+                                "ping",
+                                new SourceDeliveryContext(null, null),
+                                "{}")
+                        .reason())
+                .isEqualTo("NO_INDEXABLE_CHANGE");
+        assertThat(service
+                        .receive(
+                                SourceProvider.GITEA,
+                                "push",
+                                new SourceDeliveryContext(null, null),
+                                gitHubPayload(77, "refs/tags/v1.0.0", BEFORE, AFTER, false))
+                        .status())
+                .isEqualTo(PushWebhookResult.Status.IGNORED);
+        assertThat(service
+                        .receive(
+                                SourceProvider.GITEA,
+                                "push",
+                                new SourceDeliveryContext(null, null),
+                                gitHubPayload(77, "refs/heads/main", BEFORE, "0".repeat(40), false))
+                        .status())
+                .isEqualTo(PushWebhookResult.Status.IGNORED);
+        assertThatThrownBy(() -> service.receive(
+                        SourceProvider.GITEA,
+                        "pull_request",
+                        new SourceDeliveryContext(null, null),
+                        gitHubPayload(77, "refs/heads/main", BEFORE, AFTER, false)))
+                .isInstanceOf(PushWebhookException.class)
+                .extracting("code")
+                .isEqualTo("UNSUPPORTED_EVENT_TYPE");
     }
 
     @Test
@@ -216,9 +269,11 @@ class PushWebhookServiceTest {
     }
 
     private static ActiveSourceRepository reference(SourceProvider provider) {
-        return provider == SourceProvider.GITHUB
-                ? new ActiveSourceRepository(SERVICE_ID, "https://github.com/acme/orders.git")
-                : new ActiveSourceRepository(SERVICE_ID, "https://gitlab.example.com/team/orders.git");
+        return switch (provider) {
+            case GITHUB -> new ActiveSourceRepository(SERVICE_ID, "https://github.com/acme/orders.git");
+            case GITEA -> new ActiveSourceRepository(SERVICE_ID, "https://gitea.example.com/acme/orders.git");
+            case GITLAB -> new ActiveSourceRepository(SERVICE_ID, "https://gitlab.example.com/team/orders.git");
+        };
     }
 
     private static String gitLabPayload(long projectId, String branch, String before, String after) {

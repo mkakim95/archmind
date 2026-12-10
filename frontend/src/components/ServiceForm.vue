@@ -22,11 +22,16 @@ const draft = reactive<ServiceDraft>(emptyDraft())
 const localErrors = ref<Record<string, string>>({})
 const editing = computed(() => Boolean(props.service))
 const groupChoices = computed(() => groupOptions(props.groups ?? []))
-const repositoryPlaceholder = computed(() =>
-  draft.provider === 'GITHUB'
-    ? 'https://github.com/owner/repository.git'
-    : 'https://gitlab.example.com/group/repository.git',
-)
+const repositoryPlaceholder = computed(() => {
+  switch (draft.provider) {
+    case 'GITHUB':
+      return 'https://github.com/owner/repository.git'
+    case 'GITEA':
+      return 'https://gitea.example.com/owner/repository.git'
+    default:
+      return 'https://gitlab.example.com/group/repository.git'
+  }
+})
 
 watch(
   () => props.service,
@@ -142,6 +147,7 @@ function normalizedProjectId(): number | null {
         <select v-model="draft.provider" name="provider">
           <option value="GITLAB">GitLab</option>
           <option value="GITHUB">GitHub</option>
+          <option value="GITEA">Gitea</option>
         </select>
       </label>
 

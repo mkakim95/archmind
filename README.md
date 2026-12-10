@@ -15,7 +15,7 @@ This repository implements implementation steps 0 through 11:
   JDBC mappings, and storage integration tests;
 - the repository-agnostic service catalog, including transactional repository and
   branch configuration, activation, indexing status reads, and REST APIs;
-- authenticated GitLab and GitHub push ingress behind one provider-neutral source
+- authenticated GitLab, GitHub, and Gitea push ingress behind one provider-neutral source
   boundary, catalog-aware change events, validated project/branch access, typed
   commit diffs, commit-pinned file reads, and immutable source links;
 - durable, idempotent incremental and manual-full indexing jobs, a lease-aware
@@ -263,6 +263,9 @@ The local stack accepts the following optional host environment variables:
 | `ARCHMIND_GITHUB_API_BASE_URL` | `https://api.github.com` |
 | `ARCHMIND_GITHUB_ACCESS_TOKEN` | empty |
 | `ARCHMIND_GITHUB_WEBHOOK_SECRET` | empty |
+| `ARCHMIND_GITEA_API_BASE_URL` | `https://gitea.com/api/v1` |
+| `ARCHMIND_GITEA_ACCESS_TOKEN` | empty |
+| `ARCHMIND_GITEA_WEBHOOK_SECRET` | empty |
 | `ARCHMIND_SETTINGS_ENCRYPTION_KEY` | empty; required to persist API keys |
 | `ARCHMIND_SETTINGS_ADMIN_TOKEN` | empty; Settings writes are disabled |
 | `ARCHMIND_SETTINGS_ALLOW_LOOPBACK_WRITES` | `false`; local-development escape hatch |
@@ -429,6 +432,21 @@ be read without a token, but the unauthenticated rate limit is low enough that a
 personal access token with `public_repo` (or `repo` for private repositories) is
 recommended for indexing.
 
+Gitea (gitea.com or self-hosted Gitea):
+
+| Environment variable | Default |
+| --- | --- |
+| `ARCHMIND_GITEA_API_BASE_URL` | `https://gitea.com/api/v1` |
+| `ARCHMIND_GITEA_ACCESS_TOKEN` | empty |
+| `ARCHMIND_GITEA_WEBHOOK_SECRET` | empty; webhook ingress unavailable |
+| `ARCHMIND_GITEA_CONNECT_TIMEOUT` | `3s` |
+| `ARCHMIND_GITEA_READ_TIMEOUT` | `20s` |
+
+For self-hosted Gitea, set `ARCHMIND_GITEA_API_BASE_URL` to the instance's REST
+v1 root, for example `https://gitea.example.com/api/v1`. Access tokens are sent
+with the `Authorization: token <token>` header and need read access to the
+registered repositories.
+
 The access token must be able to read every registered project and branch.
 Catalog registration and source-configuration changes validate that access;
 rate limits and transient failures return retryable service-unavailable
@@ -468,7 +486,7 @@ the paths of its whole subtree in one transaction, and a group that still holds
 services or subgroups is rejected with `GROUP_NOT_EMPTY` instead of cascading a
 delete. Groups never affect indexing, retrieval, or chat scope.
 
-Every service declares its `provider` (`GITLAB` or `GITHUB`). `providerProjectId`
+Every service declares its `provider` (`GITLAB`, `GITHUB`, or `GITEA`). `providerProjectId`
 is the provider's own numeric project/repository id; it may be omitted, in which
 case ArchMind resolves it from `repositoryUrl` through that provider's API
 before registration completes.
@@ -589,12 +607,13 @@ Each provider has its own authenticated push ingress:
 | --- | --- | --- |
 | GitLab | `POST /archmind/api/gitlab/webhooks/push` | `X-Gitlab-Token` equal to `ARCHMIND_GITLAB_WEBHOOK_SECRET` |
 | GitHub | `POST /archmind/api/github/webhooks/push` | `X-Hub-Signature-256` HMAC of the raw body keyed with `ARCHMIND_GITHUB_WEBHOOK_SECRET` |
+| Gitea | `POST /archmind/api/gitea/webhooks/push` | `X-Gitea-Signature` (or `X-Hub-Signature-256`) HMAC of the raw body keyed with `ARCHMIND_GITEA_WEBHOOK_SECRET` |
 
 Missing or invalid credentials are rejected before the JSON payload is parsed or
 a change event is published. Unknown projects, inactive services, and branches
 other than the catalog's indexed branch receive an acknowledged `IGNORED`
 response and do not start work. Deliveries that carry nothing to index — a
-GitHub `ping`, a tag push, a branch deletion — are acknowledged as `IGNORED`
+GitHub/Gitea `ping`, a tag push, a branch deletion — are acknowledged as `IGNORED`
 with reason `NO_INDEXABLE_CHANGE`.
 
 An accepted response includes a stable identity composed from provider, project,
@@ -616,7 +635,11 @@ events, and leave SSL verification enabled. In GitHub, open **Settings →
 Webhooks → Add webhook**, use the URL ending in
 `/archmind/api/github/webhooks/push`, set the content type to
 `application/json`, copy `ARCHMIND_GITHUB_WEBHOOK_SECRET` into the secret field,
-and select only the Push event. Use a test push only after the initial full job
+and select only the Push event. In Gitea, open **Settings → Webhooks → Add
+Webhook → Gitea**, use the URL ending in `/archmind/api/gitea/webhooks/push`,
+set HTTP Method to `POST` and Content Type to `application/json`, copy
+`ARCHMIND_GITEA_WEBHOOK_SECRET` into the Secret field, and trigger on Push
+events. Use a test push only after the initial full job
 succeeds; verify the returned stable project/branch/commit identity and the
 matching job in service details. Note that a webhook needs an ArchMind URL the
 provider can reach — a local instance behind NAT will not receive github.com

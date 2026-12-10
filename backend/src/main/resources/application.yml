@@ -95,6 +95,12 @@ archmind:
       webhook-secret: ${ARCHMIND_GITHUB_WEBHOOK_SECRET:}
       connect-timeout: ${ARCHMIND_GITHUB_CONNECT_TIMEOUT:3s}
       read-timeout: ${ARCHMIND_GITHUB_READ_TIMEOUT:20s}
+    gitea:
+      api-base-url: ${ARCHMIND_GITEA_API_BASE_URL:https://gitea.com/api/v1}
+      access-token: ${ARCHMIND_GITEA_ACCESS_TOKEN:}
+      webhook-secret: ${ARCHMIND_GITEA_WEBHOOK_SECRET:}
+      connect-timeout: ${ARCHMIND_GITEA_CONNECT_TIMEOUT:3s}
+      read-timeout: ${ARCHMIND_GITEA_READ_TIMEOUT:20s}
   indexing:
     initial-delay: ${ARCHMIND_INDEXING_INITIAL_DELAY:0s}
     poll-interval: ${ARCHMIND_INDEXING_POLL_INTERVAL:1s}

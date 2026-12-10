@@ -3,6 +3,7 @@ package kz.kazdream.archmind.source.infrastructure.web;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import kz.kazdream.archmind.source.application.PushWebhookException;
+import kz.kazdream.archmind.source.infrastructure.gitea.GiteaWebhookController;
 import kz.kazdream.archmind.source.infrastructure.github.GitHubWebhookController;
 import kz.kazdream.archmind.source.infrastructure.gitlab.GitLabWebhookController;
 import org.springframework.core.Ordered;
@@ -12,7 +13,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-@RestControllerAdvice(assignableTypes = {GitLabWebhookController.class, GitHubWebhookController.class})
+@RestControllerAdvice(assignableTypes = {
+    GitLabWebhookController.class,
+    GitHubWebhookController.class,
+    GiteaWebhookController.class
+})
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class WebhookExceptionHandler {
 

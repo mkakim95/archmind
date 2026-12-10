@@ -25,8 +25,8 @@ public record IndexingFailure(String summary, String detail) {
     private static final Pattern SECRET_PARAMETER = Pattern.compile(
             "(?i)(private[_-]?token|access[_-]?token|refresh[_-]?token|api[_-]?key|apikey"
                     + "|password|passwd|secret|token)(\\s*[=:]\\s*)[^\\s&,;\"']+");
-    private static final Pattern AUTHORIZATION_SCHEME =
-            Pattern.compile("(?i)\\b(bearer|basic)\\s+[\\w.\\-+/=]+");
+    private static final Pattern AUTHORIZATION_SCHEME = Pattern.compile(
+            "(?i)(\\b(?:bearer|basic)|authorization\\s*[:=]\\s*token)\\s+[\\w.\\-+/=]+");
     private static final Pattern PROVIDER_TOKEN = Pattern.compile(
             "glpat-[\\w-]+|gh[pousr]_[A-Za-z0-9]+|github_pat_[\\w]+");
 

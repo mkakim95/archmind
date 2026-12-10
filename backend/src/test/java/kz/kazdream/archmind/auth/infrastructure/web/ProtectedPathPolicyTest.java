@@ -42,6 +42,7 @@ class ProtectedPathPolicyTest {
     @ValueSource(strings = {
         "/api/gitlab/webhooks/push",
         "/api/github/webhooks/push",
+        "/api/gitea/webhooks/push",
         "/api/some-future-provider/webhooks/push",
     })
     void exemptsProviderWebhooksByShapeRatherThanByProviderName(String path) {

@@ -8,7 +8,8 @@ import java.util.Locale;
  */
 public enum SourceProvider {
     GITLAB("GitLab"),
-    GITHUB("GitHub");
+    GITHUB("GitHub"),
+    GITEA("Gitea");
 
     private final String displayName;
 

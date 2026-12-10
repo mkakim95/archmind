@@ -50,6 +50,23 @@ class CatalogSourceRepositoryValidatorTest {
     }
 
     @Test
+    void validatesAndResolvesGiteaRepositoriesThroughTheirOwnAdapter() {
+        SourceRepositoryClient client = client(SourceProvider.GITEA);
+        when(client.getProject(any())).thenReturn(giteaProject());
+        when(client.getBranch(any(), eq("main")))
+                .thenReturn(new SourceBranch("main", "a".repeat(40)));
+
+        var validator = validator(client);
+        var resolution = validator.resolve(SourceProvider.GITEA, "https://gitea.example.com/acme/orders.git");
+        var validation = validator.validate(reference(
+                SourceProvider.GITEA, "https://gitea.example.com/acme/orders.git", 77));
+
+        assertThat(resolution.resolved()).isTrue();
+        assertThat(resolution.projectId()).isEqualTo(77);
+        assertThat(validation.status()).isEqualTo(ValidationStatus.ACCESSIBLE);
+    }
+
+    @Test
     void reportsRepositoryMismatchWithoutCheckingTheBranch() {
         SourceRepositoryClient client = client(SourceProvider.GITLAB);
         when(client.getProject(any())).thenReturn(gitLabProject());
@@ -158,6 +175,14 @@ class CatalogSourceRepositoryValidatorTest {
                 "https://github.com/acme/orders",
                 "https://github.com/acme/orders.git",
                 "git@github.com:acme/orders.git");
+    }
+
+    private static SourceProject giteaProject() {
+        return new SourceProject(
+                77,
+                "https://gitea.example.com/acme/orders",
+                "https://gitea.example.com/acme/orders.git",
+                "git@gitea.example.com:acme/orders.git");
     }
 
     private static CatalogServiceReference reference(

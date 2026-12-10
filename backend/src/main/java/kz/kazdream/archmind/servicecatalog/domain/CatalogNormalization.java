@@ -60,7 +60,7 @@ final class CatalogNormalization {
         try {
             return SourceProvider.of(required(value, "provider"));
         } catch (IllegalArgumentException exception) {
-            throw invalid("provider must be one of GITLAB, GITHUB");
+            throw invalid("provider must be one of GITLAB, GITHUB, GITEA");
         }
     }
 

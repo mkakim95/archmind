@@ -1,4 +1,4 @@
-export type SourceProvider = 'GITLAB' | 'GITHUB'
+export type SourceProvider = 'GITLAB' | 'GITHUB' | 'GITEA'
 
 /**
  * The current sign-in, as the backend reports it. The session token itself is

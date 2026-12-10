@@ -515,6 +515,50 @@ describe('ServicesView', () => {
     )
   })
 
+  it('registers a Gitea repository and renders the Gitea provider label', async () => {
+    const worker = catalogService({
+      id: 'worker',
+      name: 'Worker',
+      provider: 'GITEA',
+      repositoryUrl: 'https://gitea.example.com/owner/worker.git',
+      providerProjectId: 77,
+      language: null,
+      framework: null,
+      frameworkVersion: null,
+      buildTool: null,
+      lastIndexedCommit: null,
+      lastIndexingStatus: 'NOT_INDEXED',
+    })
+    vi.mocked(listServices).mockResolvedValue([])
+    vi.mocked(createService).mockResolvedValue(worker)
+
+    const wrapper = mount(ServicesView, { global })
+    await flushPromises()
+
+    await buttonWithText(wrapper, 'Register first service').trigger('click')
+    const form = wrapper.get('form.service-form')
+    await form.get('input[name="name"]').setValue('Worker')
+    await form.get('select[name="provider"]').setValue('GITEA')
+    expect(form.get('input[name="repositoryUrl"]').attributes('placeholder')).toBe(
+      'https://gitea.example.com/owner/repository.git',
+    )
+    await form.get('input[name="repositoryUrl"]').setValue('https://gitea.example.com/owner/worker.git')
+    await form.get('input[name="indexedBranch"]').setValue('main')
+    await form.trigger('submit')
+    await flushPromises()
+
+    expect(vi.mocked(createService)).toHaveBeenCalledWith({
+      name: 'Worker',
+      provider: 'GITEA',
+      repositoryUrl: 'https://gitea.example.com/owner/worker.git',
+      providerProjectId: null,
+      indexedBranch: 'main',
+      groupId: null,
+      active: true,
+    })
+    expect(serviceCard(wrapper, 'Worker').text()).toContain('Gitea')
+  })
+
   it('nests services under their group and collapses a group with its subgroups', async () => {
     const platform = serviceGroup({ id: 'platform', name: 'Platform', path: 'platform' })
     const billing = serviceGroup({

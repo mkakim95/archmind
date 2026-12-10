@@ -61,6 +61,7 @@ class AuthenticationFilterTest {
         "POST, /api/auth/logout",
         "POST, /api/gitlab/webhooks/push",
         "POST, /api/github/webhooks/push",
+        "POST, /api/gitea/webhooks/push",
         "GET,  /actuator/health",
         "GET,  /actuator/health/readiness",
         "GET,  /index.html",

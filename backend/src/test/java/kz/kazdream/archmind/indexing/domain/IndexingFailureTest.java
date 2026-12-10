@@ -25,6 +25,7 @@ class IndexingFailureTest {
     void redactsCredentialsThatUpstreamMessagesCarry() {
         String message = "GET https://oauth2:glpat-abc123@gitlab.example.com/api/v4/projects"
                 + "?private_token=abc123&ref=main failed, authorization: Bearer eyJhbGciOi.J9"
+                + ", Authorization: token giteaSecretHex1234"
                 + " for token ghp_0123456789ABCDEF";
 
         IndexingFailure recorded =
@@ -34,9 +35,11 @@ class IndexingFailureTest {
                 .contains("https://***@gitlab.example.com")
                 .contains("private_token=***")
                 .contains("Bearer ***")
+                .contains("Authorization: token ***")
                 .contains("&ref=main")
                 .doesNotContain("glpat-abc123")
                 .doesNotContain("ghp_0123456789ABCDEF")
+                .doesNotContain("giteaSecretHex1234")
                 .doesNotContain("eyJhbGciOi.J9");
     }
 

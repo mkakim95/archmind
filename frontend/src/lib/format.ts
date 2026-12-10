@@ -126,7 +126,14 @@ export function shortSha(sha: string | null | undefined): string {
 }
 
 export function providerLabel(provider: SourceProvider | null | undefined): string {
-  return provider === 'GITHUB' ? 'GitHub' : 'GitLab'
+  switch (provider) {
+    case 'GITHUB':
+      return 'GitHub'
+    case 'GITEA':
+      return 'Gitea'
+    default:
+      return 'GitLab'
+  }
 }
 
 export function formatDateTime(value: string | null | undefined): string {

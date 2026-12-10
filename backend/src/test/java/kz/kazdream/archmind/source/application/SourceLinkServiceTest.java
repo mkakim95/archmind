@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import kz.kazdream.archmind.source.domain.SourceProvider;
+import kz.kazdream.archmind.source.infrastructure.gitea.GiteaSourceLinkBuilder;
 import kz.kazdream.archmind.source.infrastructure.github.GitHubSourceLinkBuilder;
 import kz.kazdream.archmind.source.infrastructure.gitlab.GitLabSourceLinkBuilder;
 import org.junit.jupiter.api.Test;
@@ -12,7 +13,10 @@ import org.junit.jupiter.api.Test;
 class SourceLinkServiceTest {
 
     private final SourceLinkService links = new SourceLinkService(
-            List.of(new GitLabSourceLinkBuilder(), new GitHubSourceLinkBuilder()));
+            List.of(
+                    new GitLabSourceLinkBuilder(),
+                    new GitHubSourceLinkBuilder(),
+                    new GiteaSourceLinkBuilder()));
 
     @Test
     void createsCommitPinnedLinksWithEncodedPathsAndLineRanges() {
@@ -62,6 +66,29 @@ class SourceLinkServiceTest {
     }
 
     @Test
+    void usesTheGiteaSrcCommitAndLineAnchorSyntaxForGiteaRepositories() {
+        String sha = "a".repeat(40);
+
+        assertThat(links.create(
+                        SourceProvider.GITEA,
+                        "https://gitea.example.com/acme/orders.git",
+                        sha,
+                        "src/main/java/Order Handler.java",
+                        12,
+                        18))
+                .isEqualTo("https://gitea.example.com/acme/orders/src/commit/" + sha
+                        + "/src/main/java/Order%20Handler.java#L12-L18");
+        assertThat(links.create(
+                        SourceProvider.GITEA,
+                        "git@gitea.example.com:acme/orders.git",
+                        sha,
+                        "README.md",
+                        4,
+                        null))
+                .isEqualTo("https://gitea.example.com/acme/orders/src/commit/" + sha + "/README.md#L4");
+    }
+
+    @Test
     void percentEncodesEveryPathByteThatIsNotAllowedInASegment() {
         String sha = "a".repeat(40);
 
@@ -100,16 +127,22 @@ class SourceLinkServiceTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
-    /** Same path through both provider adapters, asserting one shared encoding. */
+    /** Same path through all provider adapters, asserting one shared encoding. */
     private String blob(String path, String sha) {
         String gitLab = links.create(
                 SourceProvider.GITLAB, "https://gitlab.example.com/team/orders.git", sha, path, null, null);
         String gitHub = links.create(
                 SourceProvider.GITHUB, "https://github.com/acme/orders.git", sha, path, null, null);
+        String gitea = links.create(
+                SourceProvider.GITEA, "https://gitea.example.com/acme/orders.git", sha, path, null, null);
         assertThat(gitLab).startsWith("https://gitlab.example.com/team/orders/-/blob/" + sha + "/");
         assertThat(gitHub).startsWith("https://github.com/acme/orders/blob/" + sha + "/");
-        assertThat(gitHub.substring(gitHub.indexOf("/blob/") + "/blob/".length() + sha.length()))
+        assertThat(gitea).startsWith("https://gitea.example.com/acme/orders/src/commit/" + sha + "/");
+        String gitHubTail = gitHub.substring(gitHub.indexOf("/blob/") + "/blob/".length() + sha.length());
+        assertThat(gitHubTail)
                 .isEqualTo(gitLab.substring(gitLab.indexOf("/-/blob/") + "/-/blob/".length() + sha.length()));
+        assertThat(gitHubTail)
+                .isEqualTo(gitea.substring(gitea.indexOf("/src/commit/") + "/src/commit/".length() + sha.length()));
         return gitHub;
     }
 }
