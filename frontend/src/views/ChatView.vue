@@ -7,7 +7,7 @@ import type { CatalogService, ConversationMessage } from '@/api/types'
 import ChatReply from '@/components/ChatReply.vue'
 import ChatSessionList from '@/components/ChatSessionList.vue'
 import CopyButton from '@/components/CopyButton.vue'
-import StatusBadge from '@/components/StatusBadge.vue'
+import ChatScopePicker from '@/components/ChatScopePicker.vue'
 import { useI18n } from '@/i18n'
 
 const props = defineProps<{ sessionId?: string }>()
@@ -43,10 +43,7 @@ const canSubmit = computed(
     question.value.trim().length > 0 &&
     selectedServiceIds.value.length > 0 &&
     selectedServiceIds.value.length <= MAX_SERVICE_SELECTION &&
-    !submitting.value && !loadingSession.value && !historyError.value && !archived.value,
-)
-const selectionLimitReached = computed(
-  () => selectedServiceIds.value.length >= MAX_SERVICE_SELECTION,
+    !loadingServices.value && !servicesError.value && !submitting.value && !loadingSession.value && !historyError.value && !archived.value,
 )
 function activeSelection(ids: string[]) {
   return ids.filter(id => activeServices.value.some(service => service.id === id))
@@ -138,22 +135,8 @@ async function submitQuestion() {
   }
 }
 
-function selectAll() {
-  selectedServiceIds.value = activeServices.value
-    .slice(0, MAX_SERVICE_SELECTION)
-    .map((service) => service.id)
-}
-
-function clearSelection() {
-  selectedServiceIds.value = []
-}
-
 function newConversation() {
   void router.push({ name: 'chat', params: { sessionId: '' } })
-}
-
-function selectionDisabled(serviceId: string): boolean {
-  return selectionLimitReached.value && !selectedServiceIds.value.includes(serviceId)
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -182,38 +165,7 @@ function errorMessage(error: unknown, fallback: string): string {
         <p>{{ t('chat.noActiveServices') }}</p>
         <RouterLink class="text-link" to="/services">{{ t('chat.openCatalog') }}</RouterLink>
       </div>
-      <template v-else>
-        <div class="selector-actions">
-          <button class="text-button" type="button" @click="selectAll">
-            {{ t('chat.selectAll') }}
-          </button>
-          <button class="text-button" type="button" @click="clearSelection">
-            {{ t('chat.clear') }}
-          </button>
-        </div>
-        <fieldset class="service-options">
-          <legend class="sr-only">{{ t('chat.servicesLegend') }}</legend>
-          <label
-            v-for="service in activeServices"
-            :key="service.id"
-            class="service-option"
-            :class="{ 'service-option--disabled': selectionDisabled(service.id) }"
-          >
-            <input
-              v-model="selectedServiceIds"
-              type="checkbox"
-              :value="service.id"
-              :disabled="selectionDisabled(service.id)"
-            />
-            <span class="check-control" aria-hidden="true">✓</span>
-            <span class="service-option__copy">
-              <strong>{{ service.name }}</strong>
-              <small>{{ service.indexedBranch }}</small>
-            </span>
-            <StatusBadge :status="service.lastIndexingStatus" />
-          </label>
-        </fieldset>
-      </template>
+      <ChatScopePicker v-else v-model="selectedServiceIds" :services="activeServices" :limit="MAX_SERVICE_SELECTION" />
 
       <div class="selector-footer">
         <span>{{ t('chat.scopeHint') }}</span>

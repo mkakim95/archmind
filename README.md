@@ -415,7 +415,10 @@ most one group through the optional `groupId` of its create and update request;
 omitting it leaves the service ungrouped. Renaming or moving a group rewrites
 the paths of its whole subtree in one transaction, and a group that still holds
 services or subgroups is rejected with `GROUP_NOT_EMPTY` instead of cascading a
-delete. Groups never affect indexing, retrieval, or chat scope.
+delete. In chat, selecting a group adds every active service in its subtree,
+including members hidden by the name filter. Clearing a selected group removes
+its members. The chat request still contains explicit service IDs, and later
+group edits leave past conversations unchanged.
 
 Every service declares its `provider` (`GITLAB`, `GITHUB`, or `GITEA`). `providerProjectId`
 is the provider's own numeric project/repository id; it may be omitted, in which
@@ -494,10 +497,21 @@ not allowed to masquerade as a complete repository index.
 | Method and path | Purpose |
 | --- | --- |
 | `POST /api/chat` | Ask a question for one or more selected service IDs |
+| `POST /api/chat/scope/neighbors` | Suggest active services one confirmed hop from the selected service IDs |
 | `POST /api/chat/messages` | Equivalent message-oriented ask endpoint |
 | `GET /api/chat/sessions?offset=0&limit=30` | List conversations by most recent activity (maximum page size 100) |
 | `GET /api/chat/sessions/{id}` | Read durable messages, selections, modes, and citations |
 | `POST /api/diagrams` | Generate a verified REST, Kafka, data, or combined projection |
+
+Use the scope picker to search by name or add an entire group. Bulk additions
+that would exceed 50 services leave the selection unchanged. Named presets save
+a snapshot of service IDs per signed-in user in this browser. Applying a preset
+replaces the selection and skips services that have since left the active catalog.
+
+Related services are suggestions only. Each names a selected service and a
+canonical resource connecting it to the suggested service. Both interactions
+must be current, confirmed, supported by evidence and form a directed path
+through that resource in either direction. The API returns both interaction IDs.
 
 Exact supported relation questions are formatted directly from PostgreSQL.
 To continue a conversation, send its `sessionId` with the next question.

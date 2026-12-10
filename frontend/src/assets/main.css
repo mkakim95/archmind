@@ -3625,3 +3625,29 @@ code {
 .chat-footnote { border: none; background: transparent; padding: 0 .1em; color: var(--blue); cursor: pointer; vertical-align: super; font-size: .75em; }
 .evidence-card:focus { outline: 2px solid var(--blue); scroll-margin: 6rem; }
 .manual-copy { display: grid; font-size: .85rem; }
+
+/* Keep the tools and session history reachable even on short screens. */
+.service-selector:has(.scope-picker) { overflow-y: auto; }
+.scope-picker { min-width: 0; }
+.scope-search, .scope-preset-name {
+  min-width: 0;
+  padding: .45rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+.scope-search { margin: .7rem 1rem; width: calc(100% - 2rem); }
+.scope-presets, .scope-related, .scope-picker > p { margin: .2rem 1rem .6rem; font-size: .85rem; }
+.scope-presets summary, .scope-group label { cursor: pointer; }
+.scope-preset-row, .scope-group { display: flex; align-items: center; gap: .5rem; }
+.scope-preset-row { justify-content: space-between; margin-block: .4rem; }
+.scope-preset-name { width: 100%; }
+.scope-group { padding: .45rem .2rem; font-weight: 600; overflow-wrap: anywhere; }
+.scope-fold { min-width: 1.25rem; }
+.scope-related { display: grid; gap: .35rem; max-height: 12rem; overflow: auto; }
+.scope-neighbor { text-align: start; }
+.scope-neighbor small { display: block; font-weight: normal; }
+.scope-neighbor, .scope-preset-apply { overflow-wrap: anywhere; }
+.scope-picker .service-options { max-height: min(38vh, 28rem); }

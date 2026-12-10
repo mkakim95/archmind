@@ -4,10 +4,12 @@ import { defineComponent } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { askChat, getChatSession, listChatSessions } from '@/api/chat'
+import { listServiceGroups } from '@/api/groups'
+import { listScopeNeighbors } from '@/api/scope'
 import { listServices } from '@/api/catalog'
 import { setLocale } from '@/i18n'
 import ChatView from '@/views/ChatView.vue'
-import { catalogService, deferred, emptyDiagram, sourceEvidence } from './fixtures'
+import { catalogService, deferred, emptyDiagram, serviceGroup, sourceEvidence } from './fixtures'
 
 vi.mock('@/api/chat', () => ({ askChat: vi.fn(), getChatSession: vi.fn(), listChatSessions: vi.fn() }))
 vi.mock('vue-router', () => ({
@@ -16,6 +18,8 @@ vi.mock('vue-router', () => ({
     resolve: ({params}: {params: {sessionId: string}}) => ({ href: '#/chat/' + params.sessionId }),
   }),
 }))
+vi.mock('@/api/groups', () => ({ listServiceGroups: vi.fn() }))
+vi.mock('@/api/scope', () => ({ listScopeNeighbors: vi.fn() }))
 vi.mock('@/api/catalog', () => ({ listServices: vi.fn() }))
 vi.mock('mermaid', () => ({
   default: {
@@ -39,6 +43,8 @@ const global = {
 
 describe('ChatView', () => {
   beforeEach(() => {
+    vi.mocked(listServiceGroups).mockResolvedValue([])
+    vi.mocked(listScopeNeighbors).mockResolvedValue([])
     vi.mocked(listChatSessions).mockResolvedValue([])
     vi.mocked(listServices).mockResolvedValue([
       catalogService(),
@@ -50,6 +56,95 @@ describe('ChatView', () => {
       }),
       catalogService({ id: 'legacy', name: 'Legacy', active: false }),
     ])
+  })
+
+  it('selects a whole subtree during name search and keeps hidden members in the request', async () => {
+    vi.mocked(listServiceGroups).mockResolvedValue([
+      serviceGroup({ id: 'root' }), serviceGroup({ id: 'leaf', parentGroupId: 'root', name: 'Nested' }),
+    ])
+    vi.mocked(listServices).mockResolvedValue([
+      catalogService({ id: 's1', name: 'Source', groupId: 'root' }),
+      catalogService({ id: 's2', name: 'Consumer', groupId: 'leaf' }),
+      catalogService({ id: 's3', active: false, groupId: 'leaf' }),
+    ])
+    const wrapper = mount(ChatView, { global })
+    await flushPromises()
+    await wrapper.get('input[type=search]').setValue('cOnSu')
+    expect(wrapper.find('input[value=s1]').exists()).toBe(false)
+    await wrapper.get('input[data-group=root]').setValue(true)
+    await wrapper.get('input[type=search]').setValue('')
+    expect(wrapper.findAll('.service-option input:checked')).toHaveLength(2)
+    vi.mocked(askChat).mockReturnValueOnce(deferred<Awaited<ReturnType<typeof askChat>>>().promise)
+    await wrapper.get('textarea').setValue('Which services interact?')
+    await wrapper.get('form').trigger('submit')
+    expect(askChat).toHaveBeenCalledWith(expect.objectContaining({ serviceIds: ['s1', 's2'] }))
+  })
+
+  it('adds name search matches without losing the current scope if groups cannot load', async () => {
+    vi.mocked(listServices).mockResolvedValue([
+      catalogService(), catalogService({ id: 'billing', name: 'Billing' }), catalogService({ id: 'other', name: 'Other' }),
+    ])
+    vi.mocked(listServiceGroups).mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mount(ChatView, { global })
+    await flushPromises()
+    await wrapper.get('input[value=orders]').setValue(true)
+    await wrapper.get('input[type=search]').setValue('bill')
+    await wrapper.get('.selector-actions button').trigger('click')
+    await wrapper.get('input[type=search]').setValue('')
+    expect(wrapper.findAll('.service-option input:checked')).toHaveLength(2)
+    await wrapper.get('input[type=search]').setValue('missing')
+    expect(wrapper.get('.selector-actions button').attributes('disabled')).toBeDefined()
+  })
+
+  it('keeps the existing selection if a whole group would exceed the limit', async () => {
+    vi.mocked(listServiceGroups).mockResolvedValue([serviceGroup({ id: 'large' })])
+    vi.mocked(listServices).mockResolvedValue([catalogService(), ...Array.from({length: 50},
+      (_, i) => catalogService({id: String(i), groupId: 'large'}))])
+    const wrapper = mount(ChatView, {global})
+    await flushPromises()
+    await wrapper.get('input[value=orders]').setValue(true)
+    await wrapper.get('input[data-group=large]').setValue(true)
+    expect(wrapper.findAll('.service-option input:checked')).toHaveLength(1)
+    expect(wrapper.get('input[value=orders]').element).toHaveProperty('checked', true)
+    expect(wrapper.get('[role=status].scope-notice').text()).toContain('50')
+  })
+
+  it('adds a suggested neighbor only on request and ignores late results for an old scope', async () => {
+    const old = deferred<Awaited<ReturnType<typeof listScopeNeighbors>>>()
+    vi.mocked(listScopeNeighbors).mockReturnValueOnce(old.promise).mockResolvedValueOnce([{
+      serviceId: 'orders', selectedServiceId: 'billing', resourceName: 'resource.changed',
+      selectedInteractionId: 'from', neighborInteractionId: 'to',
+    }])
+    const wrapper = mount(ChatView, { global })
+    await flushPromises()
+    await wrapper.get('input[value=orders]').setValue(true)
+    await vi.waitFor(() => expect(listScopeNeighbors).toHaveBeenCalledTimes(1))
+    await wrapper.get('input[value=orders]').setValue(false)
+    await wrapper.get('input[value=billing]').setValue(true)
+    await vi.waitFor(() => expect(wrapper.find('.scope-neighbor').exists()).toBe(true))
+    old.resolve([])
+    await flushPromises()
+    expect(wrapper.get('.scope-neighbor').text()).toContain('resource.changed')
+    expect(wrapper.findAll('.service-option input:checked')).toHaveLength(1)
+    await wrapper.get('.scope-neighbor').trigger('click')
+    expect(wrapper.findAll('.service-option input:checked')).toHaveLength(2)
+  })
+
+  it('restores a named preset after reopening and drops services that became inactive', async () => {
+    const wrapper = mount(ChatView, { global })
+    await flushPromises()
+    await wrapper.get('input[value=orders]').setValue(true)
+    await wrapper.get('input[value=billing]').setValue(true)
+    await wrapper.get('input.scope-preset-name').setValue('Review')
+    await wrapper.get('button.scope-preset-save').trigger('click')
+    wrapper.unmount()
+    vi.mocked(listServices).mockResolvedValue([catalogService(), catalogService({id: 'billing', active: false})])
+    const reopened = mount(ChatView, { global })
+    await flushPromises()
+    await reopened.get('button.scope-preset-apply').trigger('click')
+    expect(reopened.findAll('.service-option input:checked').map(el => el.attributes('value'))).toEqual(['orders'])
+    await reopened.get('button.scope-preset-delete').trigger('click')
+    expect(reopened.find('.scope-preset-apply').exists()).toBe(false)
   })
 
   it('keeps the area below the composer empty before the first question', async () => {
