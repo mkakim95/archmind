@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import kz.kazdream.archmind.diagram.DiagramProperties;
+import kz.kazdream.archmind.diagram.application.port.in.LandscapeDiagramUseCase;
 import kz.kazdream.archmind.diagram.application.port.in.VerifiedDiagramUseCase;
 import kz.kazdream.archmind.diagram.application.port.out.DiagramQueryPort;
 import kz.kazdream.archmind.diagram.application.port.out.DiagramQueryPort.StoredDiagramEvidence;
@@ -29,7 +30,7 @@ import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogLookup;
 import org.springframework.stereotype.Service;
 
 @Service
-public class VerifiedDiagramService implements VerifiedDiagramUseCase {
+public class VerifiedDiagramService implements VerifiedDiagramUseCase, LandscapeDiagramUseCase {
 
     private static final Comparator<StoredDiagramRelation> RELATION_ORDER = Comparator
             .comparing(StoredDiagramRelation::type)
@@ -84,42 +85,83 @@ public class VerifiedDiagramService implements VerifiedDiagramUseCase {
         boolean readProjection = type == DiagramType.REST || selectionNeedsProjection;
         ProjectionAvailability projectionAvailability = null;
         if (readProjection) {
-            Set<String> interactionTypes = type == DiagramType.COMBINED
-                    ? Set.of()
-                    : type.relationTypes().stream().map(Enum::name).collect(java.util.stream.Collectors.toSet());
-            ProjectionReadResult<List<StoredDiagramRelation>> projected =
-                    projectionQueries.findVerifiedInteractions(
-                            command.serviceIds(),
-                            interactionTypes,
-                            properties.minimumEvidenceConfidence());
+            var projected = readInteractions(command.serviceIds(), type);
             projectionAvailability = projected.availability();
             if (projectionAvailability != ProjectionAvailability.READY) {
-                return Optional.of(new VerifiedDiagram(
-                        type,
-                        serializer.serialize(List.of(), List.of()),
-                        List.of(),
-                        List.of(),
-                        List.of(),
-                        List.of(),
-                        false,
-                        projectionAvailability));
+                return unavailable(type, projectionAvailability);
             }
             candidates.addAll(projected.value());
         }
-        List<StoredDiagramRelation> verified = candidates
+        var verified = verifiedRelations(candidates, command.serviceIds(), type);
+        validateSelection(command, verified);
+
+        List<StoredDiagramRelation> selected = verified.stream()
+                .filter(relation -> selected(command, relation))
+                .toList();
+        return render(type, selected, projectionAvailability);
+    }
+
+    @Override
+    public Optional<VerifiedDiagram> landscape(Set<UUID> serviceIds, DiagramType type, UUID focusServiceId, int depth) {
+        validateServices(serviceIds);
+        var projected = readInteractions(serviceIds, type);
+        if (projected.availability() != ProjectionAvailability.READY) {
+            return unavailable(type, projected.availability());
+        }
+        var relations = verifiedRelations(projected.value(), serviceIds, type);
+        return render(type, focusServiceId == null ? relations : neighborhood(relations, focusServiceId, depth),
+                projected.availability());
+    }
+
+    private ProjectionReadResult<List<StoredDiagramRelation>> readInteractions(Set<UUID> serviceIds, DiagramType type) {
+        Set<String> interactionTypes = type == DiagramType.COMBINED ? Set.of()
+                : type.relationTypes().stream().map(Enum::name).collect(java.util.stream.Collectors.toSet());
+        return projectionQueries.findVerifiedInteractions(serviceIds, interactionTypes, properties.minimumEvidenceConfidence());
+    }
+
+    private Optional<VerifiedDiagram> unavailable(DiagramType type, ProjectionAvailability status) {
+        return Optional.of(new VerifiedDiagram(type, serializer.serialize(List.of(), List.of()),
+                List.of(), List.of(), List.of(), List.of(), false, status));
+    }
+
+    private List<StoredDiagramRelation> verifiedRelations(
+            List<StoredDiagramRelation> candidates, Set<UUID> serviceIds, DiagramType type) {
+        return candidates
                 .stream()
-                .filter(relation -> isInScope(relation, command.serviceIds(), type))
+                .filter(relation -> isInScope(relation, serviceIds, type))
                 .map(this::retainVerifiedEvidence)
                 .filter(relation -> !relation.evidence().isEmpty()
                         && !relation.source().evidence().isEmpty()
                         && !relation.target().evidence().isEmpty())
                 .sorted(RELATION_ORDER)
                 .toList();
-        validateSelection(command, verified);
+    }
 
-        List<StoredDiagramRelation> selected = verified.stream()
-                .filter(relation -> selected(command, relation))
-                .toList();
+    // A service hop crosses two projected edges: service -> shared resource -> service.
+    // Explore either direction, retaining the original directed relations and their evidence.
+    private static List<StoredDiagramRelation> neighborhood(
+            List<StoredDiagramRelation> relations, UUID focusServiceId, int depth) {
+        Set<UUID> frontier = Set.of(focusServiceId);
+        Set<UUID> seen = new LinkedHashSet<>(frontier);
+        Map<UUID, StoredDiagramRelation> result = new LinkedHashMap<>();
+        for (int step = 0; step < 2 * depth && !frontier.isEmpty(); step++) {
+            Set<UUID> next = new LinkedHashSet<>();
+            for (var relation : relations) {
+                UUID source = relation.source().id();
+                UUID target = relation.target().id();
+                if (frontier.contains(source) || frontier.contains(target)) {
+                    result.putIfAbsent(relation.id(), relation);
+                    if (seen.add(source)) next.add(source);
+                    if (seen.add(target)) next.add(target);
+                }
+            }
+            frontier = next;
+        }
+        return List.copyOf(result.values());
+    }
+
+    private Optional<VerifiedDiagram> render(
+            DiagramType type, List<StoredDiagramRelation> selected, ProjectionAvailability projectionAvailability) {
         if (selected.isEmpty()) {
             return Optional.empty();
         }

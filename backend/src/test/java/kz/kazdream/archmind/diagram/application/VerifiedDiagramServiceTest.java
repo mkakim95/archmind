@@ -253,6 +253,37 @@ class VerifiedDiagramServiceTest {
         assertThat(diagram.mermaid().lines().filter(line -> line.contains("-->"))).hasSize(1);
     }
 
+    @Test
+    void landscapeTraversesSharedResourcesInBothDirectionsAndKeepsOnlyVisibleEvidence() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        when(catalog.findService(OUTSIDE)).thenReturn(Optional.of(catalogService(OUTSIDE, "consumer", true)));
+        var scope = Set.of(ORDERS, BILLING, OUTSIDE);
+        when(projectionQueries.findVerifiedInteractions(any(), any(), anyDouble())).thenReturn(
+                new ProjectionReadResult<>(ProjectionAvailability.READY, List.of(
+                        interaction(1, ORDERS, first, true),
+                        interaction(2, BILLING, first, false),
+                        interaction(3, BILLING, second, true),
+                        interaction(4, OUTSIDE, second, false),
+                        interaction(5, OUTSIDE, UUID.randomUUID(), true))));
+
+        var near = service.landscape(scope, DiagramType.COMBINED, ORDERS, 1).orElseThrow();
+        assertThat(near.edges()).hasSize(2);
+        assertThat(near.evidence()).extracting(item -> item.startLine()).containsExactly(1, 2);
+        var wider = service.landscape(scope, DiagramType.COMBINED, ORDERS, 2).orElseThrow();
+        assertThat(wider.evidence()).extracting(item -> item.startLine()).containsExactly(1, 2, 3, 4);
+        assertThat(service.landscape(scope, DiagramType.COMBINED, null, 1).orElseThrow().edges()).hasSize(5);
+        assertThat(service.landscape(scope, DiagramType.DATA, null, 1)).isEmpty();
+    }
+
+    private static StoredDiagramRelation interaction(int index, UUID owner, UUID resourceId, boolean outgoing) {
+        var support = List.of(evidence(index, 0.9));
+        var service = new StoredDiagramNode(owner, owner, "SERVICE", "service", Map.of(), support);
+        var resource = new StoredDiagramNode(resourceId, null, "EVENT_CHANNEL", "channel", Map.of(), support);
+        return new StoredDiagramRelation(UUID.randomUUID(), owner, outgoing ? "PRODUCES_EVENT" : "CONSUMES_EVENT",
+                outgoing ? service : resource, outgoing ? resource : service, support);
+    }
+
     private static StoredDiagramRelation betweenSameNodes(
             int index, RelationType type, UUID sourceNodeId, UUID targetNodeId) {
         StoredDiagramEvidence evidence = evidence(index, 0.95);

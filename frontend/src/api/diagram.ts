@@ -7,3 +7,18 @@ export function generateDiagram(request: GenerateDiagramRequest): Promise<Verifi
     body: JSON.stringify(request),
   })
 }
+
+export interface LandscapeRequest {
+  serviceIds: string[]
+  type: Exclude<VerifiedDiagram['type'], 'AUTO'>
+  focusServiceId: string | null
+  depth: number
+}
+
+export function loadLandscape(request: LandscapeRequest, signal: AbortSignal): Promise<VerifiedDiagram | null> {
+  return requestJson('api/diagrams/landscape', {
+    method: 'POST',
+    body: JSON.stringify(request),
+    signal,
+  })
+}

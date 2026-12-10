@@ -34,6 +34,7 @@ const props = withDefaults(
   { nodes: () => [], edges: () => [], links: () => [] },
 )
 
+const emit = defineEmits<{ ready: [value: boolean] }>()
 const selection = defineModel<DiagramSelection | null>('selection', { default: null })
 
 const { locale, t } = useI18n()
@@ -90,6 +91,7 @@ function applyTheme() {
 
 async function renderDiagram() {
   const currentVersion = ++renderVersion
+  emit('ready', false)
   rendering.value = true
   renderError.value = ''
   applyTheme()
@@ -106,6 +108,7 @@ async function renderDiagram() {
     safeSvg.setAttribute('aria-label', props.ariaLabel)
     host.value.replaceChildren(safeSvg)
     makeSelectable(safeSvg)
+    emit('ready', true)
   } catch {
     if (currentVersion !== renderVersion) return
     host.value?.replaceChildren()

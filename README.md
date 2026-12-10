@@ -526,6 +526,23 @@ projection availability and must not masquerade as an empty graph. Node and
 edge caps are configured by `ARCHMIND_DIAGRAM_MAX_NODES` and
 `ARCHMIND_DIAGRAM_MAX_EDGES`.
 
+### System landscape
+
+Open **Map** to explore confirmed interactions across active services. Select a
+group to include its subgroups, then narrow the service selection or switch
+between Combined, REST, Kafka, and Data. Choose a focus service to follow one
+or two service hops in either direction. Each hop passes through a shared
+resource. Click a node or arrow to inspect its commit-pinned sources.
+
+Use the zoom buttons or mouse wheel to scale the map, drag or use the arrow
+keys to pan, and select **Fit** to reset the view. SVG, PNG, and Mermaid exports
+include the whole filtered diagram regardless of the current viewport.
+
+`POST /api/diagrams/landscape` takes `serviceIds` (1–50), an explicit diagram
+`type`, an optional `focusServiceId` within the selection, and `depth` (1 or 2,
+default 1). All layers use the confirmed service/resource projection. Depth
+filtering precedes the diagram limits.
+
 ## Repository webhooks and source boundary
 
 Each provider has its own authenticated push ingress:

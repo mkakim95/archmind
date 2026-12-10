@@ -43,6 +43,7 @@ async function leave() {
       <nav :aria-label="t('app.primaryNavigation')">
         <RouterLink to="/chat">{{ t('app.chat') }}</RouterLink>
         <RouterLink to="/services">{{ t('app.services') }}</RouterLink>
+        <RouterLink to="/map">{{ t('map.nav') }}</RouterLink>
       </nav>
 
       <div class="header-actions">

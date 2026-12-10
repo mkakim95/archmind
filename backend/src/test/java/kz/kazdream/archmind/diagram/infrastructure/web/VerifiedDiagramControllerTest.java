@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.UUID;
 import kz.kazdream.archmind.diagram.application.DiagramCommand;
 import kz.kazdream.archmind.diagram.application.DiagramRequestException;
+import kz.kazdream.archmind.diagram.application.port.in.LandscapeDiagramUseCase;
 import kz.kazdream.archmind.diagram.application.port.in.VerifiedDiagramUseCase;
 import kz.kazdream.archmind.diagram.domain.DiagramEdge;
 import kz.kazdream.archmind.diagram.domain.DiagramLink;
@@ -41,10 +42,27 @@ class VerifiedDiagramControllerTest {
         diagrams = mock(VerifiedDiagramUseCase.class);
         LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
-        mvc = MockMvcBuilders.standaloneSetup(new VerifiedDiagramController(diagrams))
+        mvc = MockMvcBuilders.standaloneSetup(new VerifiedDiagramController(diagrams, mock(LandscapeDiagramUseCase.class)))
                 .setControllerAdvice(new DiagramApiExceptionHandler(), new ApiExceptionHandler())
                 .setValidator(validator)
                 .build();
+    }
+
+    @Test
+    void landscapeAcceptsAnOverviewAndRejectsFocusOutsideItsScope() throws Exception {
+        mvc.perform(post("/api/diagrams/landscape")
+                        .contentType("application/json")
+                        .content("""
+                                {"type":"COMBINED","serviceIds":["%s"]}
+                                """.formatted(SERVICE_ID)))
+                .andExpect(status().isNoContent());
+
+        mvc.perform(post("/api/diagrams/landscape")
+                        .contentType("application/json")
+                        .content("""
+                                {"type":"REST","serviceIds":["%s"],"focusServiceId":"%s","depth":1}
+                                """.formatted(SERVICE_ID, UUID.randomUUID())))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
