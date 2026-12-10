@@ -1,0 +1,52 @@
+#!/bin/sh
+
+set -eu
+
+archive=
+destination=
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -q)
+      shift
+      ;;
+    -d)
+      [ "$#" -ge 2 ] || {
+        echo "unzip: -d requires a destination" >&2
+        exit 2
+      }
+      destination=$2
+      shift 2
+      ;;
+    -*)
+      echo "unzip: unsupported option: $1" >&2
+      exit 2
+      ;;
+    *)
+      [ -z "$archive" ] || {
+        echo "unzip: only one archive is supported" >&2
+        exit 2
+      }
+      archive=$1
+      shift
+      ;;
+  esac
+done
+
+[ -n "$archive" ] && [ -n "$destination" ] || {
+  echo "usage: unzip [-q] ARCHIVE -d DESTINATION" >&2
+  exit 2
+}
+
+archive_directory=$(cd "$(dirname "$archive")" && pwd)
+archive_path=$archive_directory/$(basename "$archive")
+
+mkdir -p "$destination"
+cd "$destination"
+jar xf "$archive_path"
+
+# The JDK's jar extractor does not restore Unix executable bits from ZIP
+# metadata. Maven Wrapper executes these scripts immediately after extraction.
+find "$destination" -type f \
+  \( -name mvn -o -name mvnDebug -o -name mvnyjp \) \
+  -exec chmod 0755 {} +

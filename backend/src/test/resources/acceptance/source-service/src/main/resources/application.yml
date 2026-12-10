@@ -1,0 +1,18 @@
+messaging:
+  changed-topic: resource.changed
+
+spring:
+  kafka:
+    bootstrap-servers: kafka.internal:9092
+  datasource:
+    url: jdbc:postgresql://postgres.internal:5432/source
+    username: source_app
+    password: ${SOURCE_DB_PASSWORD}
+
+analytics-clickhouse:
+  url: jdbc:clickhouse://clickhouse.internal:8123/analytics
+  username: analytics_reader
+  password: ${CLICKHOUSE_PASSWORD}
+
+provider:
+  api-token: ${SOURCE_PROVIDER_TOKEN}

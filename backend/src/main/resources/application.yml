@@ -1,0 +1,206 @@
+spring:
+  application:
+    name: archmind
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/archmind}
+    username: ${DB_USERNAME:archmind}
+    password: ${DB_PASSWORD:}
+    hikari:
+      data-source-properties:
+        # Indexing writes chunks, evidence links and embeddings in JDBC batches. This lets
+        # the driver collapse each batch into one multi-row INSERT instead of one statement
+        # per row. It applies only to plain inserts: pgjdbc disables the rewrite for any
+        # statement carrying RETURNING (see SqlCommand's batchedReWriteCompatible), so the
+        # id-returning upserts on this path are unaffected and batch on their own.
+        # Bracket notation keeps the camel-case key intact regardless of property source.
+        "[reWriteBatchedInserts]": true
+  flyway:
+    enabled: ${FLYWAY_ENABLED:true}
+    locations: classpath:db/migration
+    validate-on-migrate: true
+  sql:
+    init:
+      mode: never
+  task:
+    scheduling:
+      # The default pool is a single thread, which serializes every @Scheduled bean.
+      # Indexing and embedding polling each run one job to completion inline, so they
+      # need a thread apiece to keep from blocking each other. Linking is not counted
+      # here: it polls on its own scheduler (see LinkingSchedulingConfiguration).
+      pool:
+        size: ${ARCHMIND_SCHEDULING_POOL_SIZE:2}
+
+server:
+  port: ${PORT:8080}
+  forward-headers-strategy: framework
+  shutdown: graceful
+  servlet:
+    context-path: /archmind
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+archmind:
+  auth:
+    # Interactive sign-in for the operator interface. Every /api and /actuator
+    # endpoint requires a session, except sign-in itself, provider webhooks
+    # (which verify their own signatures) and the container health probe.
+    # Disable only when a gateway in front of this instance authenticates for it.
+    enabled: ${ARCHMIND_AUTH_ENABLED:true}
+    # First-run credentials. Replace both through the environment before this
+    # instance is reachable by anyone else; startup logs a warning until you do.
+    username: ${ARCHMIND_AUTH_USERNAME:admin}
+    password: ${ARCHMIND_AUTH_PASSWORD:123}
+    # Idle lifetime of a session. Each authenticated request slides it forward,
+    # so this is how long an unattended browser stays signed in.
+    session-ttl: ${ARCHMIND_AUTH_SESSION_TTL:12h}
+    # Throttles sign-in attempts per client address so a weak password cannot be
+    # enumerated. Sessions and counters are held in the application instance, so
+    # a replicated deployment allows up to replicas x attempts.
+    max-attempts-per-window: ${ARCHMIND_AUTH_MAX_ATTEMPTS:10}
+    attempt-window: ${ARCHMIND_AUTH_ATTEMPT_WINDOW:5m}
+  settings:
+    # A base64-encoded 32-byte AES key. Required before an API key can be
+    # persisted from Settings; the plaintext credential is never stored.
+    encryption-key: ${ARCHMIND_SETTINGS_ENCRYPTION_KEY:}
+    # Protects Settings writes. When empty, writes are accepted from the
+    # socket loopback address only when the explicit local-development flag
+    # below is enabled.
+    admin-token: ${ARCHMIND_SETTINGS_ADMIN_TOKEN:}
+    allow-loopback-writes: ${ARCHMIND_SETTINGS_ALLOW_LOOPBACK_WRITES:false}
+    # Comma-separated origins for corporate gateways or custom compatible
+    # endpoints. Built-in provider origins and loopback are allowed directly.
+    allowed-provider-origins: ${ARCHMIND_SETTINGS_ALLOWED_PROVIDER_ORIGINS:}
+  diagram:
+    minimum-evidence-confidence: ${ARCHMIND_DIAGRAM_MINIMUM_EVIDENCE_CONFIDENCE:0.6}
+    max-nodes: ${ARCHMIND_DIAGRAM_MAX_NODES:80}
+    max-edges: ${ARCHMIND_DIAGRAM_MAX_EDGES:120}
+  source:
+    gitlab:
+      api-base-url: ${ARCHMIND_GITLAB_API_BASE_URL:https://gitlab-pulsar.kazdream.kz/api/v4}
+      access-token: ${ARCHMIND_GITLAB_ACCESS_TOKEN:}
+      webhook-secret: ${ARCHMIND_GITLAB_WEBHOOK_SECRET:}
+      connect-timeout: ${ARCHMIND_GITLAB_CONNECT_TIMEOUT:3s}
+      read-timeout: ${ARCHMIND_GITLAB_READ_TIMEOUT:10s}
+    github:
+      api-base-url: ${ARCHMIND_GITHUB_API_BASE_URL:https://api.github.com}
+      access-token: ${ARCHMIND_GITHUB_ACCESS_TOKEN:}
+      webhook-secret: ${ARCHMIND_GITHUB_WEBHOOK_SECRET:}
+      connect-timeout: ${ARCHMIND_GITHUB_CONNECT_TIMEOUT:3s}
+      read-timeout: ${ARCHMIND_GITHUB_READ_TIMEOUT:20s}
+  indexing:
+    initial-delay: ${ARCHMIND_INDEXING_INITIAL_DELAY:0s}
+    poll-interval: ${ARCHMIND_INDEXING_POLL_INTERVAL:1s}
+    lease-duration: ${ARCHMIND_INDEXING_LEASE_DURATION:2m}
+    # Throttles the progress heartbeat of a running job. Each heartbeat is a single-row
+    # update on indexing_job, so an unthrottled per-file heartbeat would leave one dead
+    # tuple per indexed file. Must stay well below lease-duration to keep the claim alive.
+    heartbeat-interval: ${ARCHMIND_INDEXING_HEARTBEAT_INTERVAL:2s}
+    retry-delay: ${ARCHMIND_INDEXING_RETRY_DELAY:30s}
+    max-attempts: ${ARCHMIND_INDEXING_MAX_ATTEMPTS:5}
+    # Persists the redacted exception chain of a failed job so operators can read it
+    # in the UI. Set to false to keep only the machine-readable failure code.
+    record-failure-detail: ${ARCHMIND_INDEXING_RECORD_FAILURE_DETAIL:true}
+    # A full reindex streams the pinned snapshot twice: once to collect repository-wide
+    # analysis context, once to analyze and store every file. This is the upper bound on
+    # the file text carried between the two passes so the second one can skip refetching
+    # it; the repository itself is never held in memory. Lower it on a small heap, set it
+    # to 0 to always read from the provider twice.
+    snapshot-content-cache: ${ARCHMIND_INDEXING_SNAPSHOT_CONTENT_CACHE:16MB}
+    # Bounds concurrent commit-pinned file reads during both full-index passes. This overlaps
+    # provider latency with analysis while keeping only a small, fixed number of files in flight.
+    snapshot-prefetch-window: ${ARCHMIND_INDEXING_SNAPSHOT_PREFETCH_WINDOW:4}
+    # Files kept out of the index entirely. Path rules are applied to the file listing of a
+    # commit before any content is read, so an excluded file is never downloaded, chunked,
+    # embedded, or stored: it costs neither embeddings nor retrieval quality, where generated
+    # and vendored text otherwise crowds real source out of a semantic search.
+    #
+    # The defaults below are conventions, not knowledge about any particular repository, and a
+    # repository that keeps sources under one of these names is free to replace them. Each list
+    # is replaced as a whole by its environment variable, given as comma-separated values.
+    exclusions:
+      # Ant-style globs matched case-sensitively against the repository-relative path.
+      path-patterns: ${ARCHMIND_INDEXING_EXCLUDED_PATH_PATTERNS:**/node_modules/**,**/bower_components/**,**/vendor/**,**/third_party/**,**/dist/**,**/build/**,**/out/**,**/target/**,**/.git/**,**/.idea/**,**/.gradle/**,**/.venv/**,**/venv/**,**/__pycache__/**,**/coverage/**,**/generated/**,**/gen/**,**/*.min.js,**/*.min.css,**/*.bundle.js,**/*.generated.*,**/*.pb.go,**/*_pb2.py,**/*.g.dart,**/*.snap,**/package-lock.json,**/yarn.lock,**/pnpm-lock.yaml,**/npm-shrinkwrap.json,**/poetry.lock,**/Pipfile.lock,**/Gemfile.lock,**/composer.lock,**/Cargo.lock,**/go.sum}
+      # Suffixes matched case-insensitively. Binary and asset files carry no architecture facts
+      # and do not survive being decoded as text.
+      extensions: ${ARCHMIND_INDEXING_EXCLUDED_EXTENSIONS:.png,.jpg,.jpeg,.gif,.bmp,.ico,.svg,.webp,.tiff,.psd,.pdf,.zip,.gz,.bz2,.xz,.tar,.tgz,.7z,.rar,.jar,.war,.ear,.class,.pyc,.pyo,.o,.a,.so,.dll,.dylib,.exe,.bin,.wasm,.woff,.woff2,.ttf,.eot,.otf,.mp3,.mp4,.wav,.ogg,.avi,.mov,.webm,.parquet,.db,.sqlite,.map,.pdb,.lock}
+      # Skips files whose text is larger than this. Unlike the path rules this one needs the
+      # file, so it saves the analysis and embedding work but not the download. Set to 0 to
+      # index a file of any size.
+      max-file-size: ${ARCHMIND_INDEXING_MAX_FILE_SIZE:512KB}
+    # How many files may fail permanently before a run gives up. One file an analyzer cannot
+    # parse is isolated and counted, not a reason to cancel a whole repository; a run that
+    # fails wholesale is. A job aborts once failures exceed both bounds, and only permanent
+    # failures count — a provider or database failure still retries the job as a whole.
+    file-failure-tolerance:
+      min-failed-files: ${ARCHMIND_INDEXING_MIN_FAILED_FILES:5}
+      max-failed-file-ratio: ${ARCHMIND_INDEXING_MAX_FAILED_FILE_RATIO:0.1}
+    embedding-model-identifier: nomic-embed-text:v1.5
+  linking:
+    initial-delay: ${ARCHMIND_LINKING_INITIAL_DELAY:0s}
+    poll-interval: ${ARCHMIND_LINKING_POLL_INTERVAL:1s}
+    lease-duration: ${ARCHMIND_LINKING_LEASE_DURATION:2m}
+    # Runs independently of the polling scheduler so a long reconciliation keeps its lease.
+    # Must stay shorter than lease-duration.
+    heartbeat-interval: ${ARCHMIND_LINKING_HEARTBEAT_INTERVAL:2s}
+    retry-delay: ${ARCHMIND_LINKING_RETRY_DELAY:30s}
+    max-attempts: ${ARCHMIND_LINKING_MAX_ATTEMPTS:5}
+    max-jobs-per-poll: ${ARCHMIND_LINKING_MAX_JOBS_PER_POLL:100}
+    # Delays the one-time contract scan so startup finishes first. Ordering does not
+    # depend on it: the poll below claims nothing until the scan has run.
+    startup-scan-delay: ${ARCHMIND_LINKING_STARTUP_SCAN_DELAY:1s}
+  retrieval:
+    paths:
+      enabled: ${ARCHMIND_RETRIEVAL_PATHS_ENABLED:false}
+      max-interactions: ${ARCHMIND_RETRIEVAL_PATHS_MAX_INTERACTIONS:6}
+      limit: ${ARCHMIND_RETRIEVAL_PATHS_LIMIT:10}
+      minimum-interaction-confidence: ${ARCHMIND_RETRIEVAL_PATHS_MINIMUM_INTERACTION_CONFIDENCE:0.8}
+  ai:
+    # Retrieval and grounding bounds only. The chat-model provider, credential,
+    # timeout, retries, and output size are configured at runtime in Settings.
+    chat:
+      retrieval-limit: ${ARCHMIND_CHAT_RETRIEVAL_LIMIT:20}
+      max-context-characters: ${ARCHMIND_CHAT_MAX_CONTEXT_CHARACTERS:24000}
+      minimum-evidence-confidence: ${ARCHMIND_CHAT_MINIMUM_EVIDENCE_CONFIDENCE:0.6}
+      # Admission control for POST /api/chat. Every turn spends retrieval, embedding, and
+      # chat-model budget on a paid deployment, so the endpoint is capped twice: once for
+      # the calling client, once for the deployment as a whole. Counters are held in the
+      # application instance, so a replicated deployment admits up to replicas x permits.
+      rate-limit:
+        enabled: ${ARCHMIND_CHAT_RATE_LIMIT_ENABLED:true}
+        # A single client may burst `permits` turns, then earns one more every
+        # window / permits. The client is its remote address, which is only as
+        # trustworthy as the proxy in front of the application.
+        per-client:
+          permits: ${ARCHMIND_CHAT_RATE_LIMIT_PER_CLIENT_PERMITS:20}
+          window: ${ARCHMIND_CHAT_RATE_LIMIT_PER_CLIENT_WINDOW:1m}
+        # Spend ceiling for everyone together. This is the limit that still holds when the
+        # client address is shared behind NAT, forged, or rotated across a pool.
+        global:
+          permits: ${ARCHMIND_CHAT_RATE_LIMIT_GLOBAL_PERMITS:600}
+          window: ${ARCHMIND_CHAT_RATE_LIMIT_GLOBAL_WINDOW:1h}
+    embedding:
+      enabled: ${ARCHMIND_EMBEDDING_ENABLED:false}
+      provider: openai-compatible
+      base-url: ${ARCHMIND_EMBEDDING_BASE_URL:http://localhost:11434/v1}
+      model: nomic-embed-text:v1.5
+      model-version: 1.5.0
+      dimensions: 768
+      distance-metric: COSINE
+      api-key: ${ARCHMIND_EMBEDDING_API_KEY:}
+      source-content-policy: COMPANY_NETWORK_ONLY
+      batch-size: ${ARCHMIND_EMBEDDING_BATCH_SIZE:16}
+      max-attempts: ${ARCHMIND_EMBEDDING_MAX_ATTEMPTS:5}
+      initial-delay: ${ARCHMIND_EMBEDDING_INITIAL_DELAY:0s}
+      poll-interval: ${ARCHMIND_EMBEDDING_POLL_INTERVAL:1s}
+      retry-delay: ${ARCHMIND_EMBEDDING_RETRY_DELAY:30s}
+      claim-lease: ${ARCHMIND_EMBEDDING_CLAIM_LEASE:2m}
+      connect-timeout: ${ARCHMIND_EMBEDDING_CONNECT_TIMEOUT:3s}
+      read-timeout: ${ARCHMIND_EMBEDDING_READ_TIMEOUT:30s}

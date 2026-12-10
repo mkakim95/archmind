@@ -1,0 +1,23 @@
+messaging:
+  orders-topic: ${ORDERS_TOPIC:orders.created}
+  orders-group: order-indexer
+  audit-topic: orders.audit
+
+spring.kafka.template.default-topic: orders.default
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/orders
+    username: orders_user
+    password: unmistakable-db-secret-491
+
+packet-clickhouse:
+  url: jdbc:clickhouse://localhost:8123/packet
+  username: default
+  password: unmistakable-clickhouse-secret-772
+
+reporting:
+  table: sales.report
+
+external:
+  api-token: unmistakable-api-token-928

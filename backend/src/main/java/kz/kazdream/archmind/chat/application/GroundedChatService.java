@@ -1,0 +1,263 @@
+package kz.kazdream.archmind.chat.application;
+
+import java.time.Clock;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import kz.kazdream.archmind.chat.ChatProperties;
+import kz.kazdream.archmind.chat.application.GroundedAnswerComposer.AnswerMaterial;
+import kz.kazdream.archmind.chat.application.GroundingContextAssembler.GroundingContext;
+import kz.kazdream.archmind.chat.application.port.in.GroundedChatUseCase;
+import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore;
+import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore.Citation;
+import kz.kazdream.archmind.chat.domain.ChatAnswer;
+import kz.kazdream.archmind.chat.domain.ChatAnswerStatus;
+import kz.kazdream.archmind.chat.domain.ChatEvidence;
+import kz.kazdream.archmind.chat.domain.ChatResponseMode;
+import kz.kazdream.archmind.chat.domain.ChatSessionHistory;
+import kz.kazdream.archmind.diagram.application.DiagramCommand;
+import kz.kazdream.archmind.diagram.application.DiagramRequestException;
+import kz.kazdream.archmind.diagram.application.port.in.VerifiedDiagramUseCase;
+import kz.kazdream.archmind.diagram.domain.DiagramType;
+import kz.kazdream.archmind.diagram.domain.VerifiedDiagram;
+import kz.kazdream.archmind.linking.domain.PathAvailability;
+import kz.kazdream.archmind.retrieval.application.port.in.HybridRetrievalUseCase;
+import kz.kazdream.archmind.retrieval.domain.HybridRetrievalResponse;
+import kz.kazdream.archmind.retrieval.domain.RetrievalEvidence;
+import kz.kazdream.archmind.retrieval.domain.RetrievalRequest;
+import kz.kazdream.archmind.retrieval.domain.RetrievalResult;
+import kz.kazdream.archmind.retrieval.domain.RetrievedRelation;
+import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogLookup;
+import kz.kazdream.archmind.source.application.port.in.SourceLinkPort;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+@Service
+public class GroundedChatService implements GroundedChatUseCase {
+
+    public static final String INSUFFICIENT_DATA = GroundedAnswerComposer.INSUFFICIENT_DATA;
+
+    private final HybridRetrievalUseCase retrieval;
+    private final CatalogLookup catalog;
+    private final ChatHistoryStore history;
+    private final VerifiedDiagramUseCase diagrams;
+    private final SourceLinkPort sourceLinks;
+    private final ChatProperties properties;
+    private final GroundingContextAssembler contextAssembler;
+    private final GroundedAnswerComposer answerComposer;
+    private final Clock clock;
+
+    @Autowired
+    public GroundedChatService(
+            HybridRetrievalUseCase retrieval,
+            CatalogLookup catalog,
+            ChatHistoryStore history,
+            VerifiedDiagramUseCase diagrams,
+            SourceLinkPort sourceLinks,
+            ChatProperties properties,
+            GroundingContextAssembler contextAssembler,
+            GroundedAnswerComposer answerComposer,
+            Clock clock) {
+        this.retrieval = retrieval;
+        this.catalog = catalog;
+        this.history = history;
+        this.diagrams = diagrams;
+        this.sourceLinks = sourceLinks;
+        this.properties = properties;
+        this.contextAssembler = contextAssembler;
+        this.answerComposer = answerComposer;
+        this.clock = clock;
+    }
+
+    @Override
+    public ChatAnswer ask(ChatCommand command) {
+        Map<UUID, String> selectedServices = validateServices(command.serviceIds());
+        var turn = history.start(
+                command.sessionId(), command.question(), command.serviceIds(), clock.instant());
+        HybridRetrievalResponse retrieved = retrieval.retrieve(new RetrievalRequest(
+                command.question(),
+                command.serviceIds(),
+                properties.retrievalLimit(),
+                properties.maxContextCharacters()));
+        GroundingContext grounding = contextAssembler.assemble(
+                retrieved.results(), retrieved.paths(), command.serviceIds());
+        List<RetrievalResult> allGrounded = grounding.results();
+        List<GroundingPath> groundingPaths = grounding.paths();
+        ChatResponseMode mode = retrieved.directStructuredAnswer()
+                ? ChatResponseMode.DIRECT
+                : ChatResponseMode.LLM;
+
+        boolean unavailableFlow = retrieved.pathAvailability() != null
+                && (retrieved.pathAvailability() != PathAvailability.READY
+                        || groundingPaths.isEmpty());
+        AnswerMaterial answer = unavailableFlow
+                ? AnswerMaterial.insufficient()
+                : retrieved.directStructuredAnswer()
+                        ? directAnswer(allGrounded)
+                        : answerComposer.composeExplanation(
+                                command.question(),
+                                command.responseLocale(),
+                                allGrounded,
+                                groundingPaths,
+                                selectedServices);
+        ChatAnswerStatus status = answer.text().equals(INSUFFICIENT_DATA)
+                ? ChatAnswerStatus.INSUFFICIENT_DATA
+                : ChatAnswerStatus.ANSWERED;
+        List<Citation> citations = citations(answer.evidence(), allGrounded);
+        UUID assistantMessageId = history.appendAssistant(
+                turn.sessionId(),
+                answer.text(),
+                mode,
+                status,
+                retrieved.projectionAvailability(),
+                retrieved.pathAvailability(),
+                citations,
+                clock.instant());
+        VerifiedDiagram diagram = status == ChatAnswerStatus.ANSWERED
+                ? diagram(command, answer.relationIds())
+                : null;
+        return new ChatAnswer(
+                turn.sessionId(),
+                assistantMessageId,
+                mode,
+                status,
+                answer.text(),
+                answer.evidence().stream().map(this::view).toList(),
+                diagram,
+                retrieved.projectionAvailability(),
+                retrieved.pathAvailability());
+    }
+
+    @Override
+    public ChatSessionHistory history(UUID sessionId) {
+        if (sessionId == null) {
+            throw new ChatRequestException("CHAT_SESSION_NOT_FOUND", "chat session was not found");
+        }
+        return history.history(sessionId);
+    }
+
+    private Map<UUID, String> validateServices(Set<UUID> serviceIds) {
+        Map<UUID, String> selected = new LinkedHashMap<>();
+        for (UUID serviceId : serviceIds) {
+            var service = catalog.findService(serviceId).orElseThrow(() -> new ChatRequestException(
+                    "UNKNOWN_SERVICE", "selected service is outside the catalog: " + serviceId));
+            if (!service.active()) {
+                throw new ChatRequestException(
+                        "INACTIVE_SERVICE", "selected service is inactive: " + serviceId);
+            }
+            selected.put(serviceId, service.name());
+        }
+        return Map.copyOf(selected);
+    }
+
+    private static AnswerMaterial directAnswer(List<RetrievalResult> results) {
+        if (results.isEmpty()) {
+            return AnswerMaterial.insufficient();
+        }
+        String text = results.stream()
+                .map(RetrievalResult::content)
+                .map(GroundedAnswerComposer::sentence)
+                .distinct()
+                .collect(Collectors.joining("\n"));
+        List<RetrievalEvidence> evidence = deduplicateEvidence(
+                results.stream().flatMap(result -> result.evidence().stream()).toList());
+        return text.isBlank() || evidence.isEmpty()
+                ? AnswerMaterial.insufficient()
+                : new AnswerMaterial(text, evidence, relationIds(results));
+    }
+
+    private static Set<String> relationIds(List<RetrievalResult> results) {
+        return results.stream()
+                .map(RetrievalResult::relation)
+                .filter(Objects::nonNull)
+                .map(RetrievedRelation::id)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private static List<Citation> citations(
+            List<RetrievalEvidence> evidence,
+            List<RetrievalResult> results) {
+        Map<UUID, Double> relevance = new LinkedHashMap<>();
+        Map<UUID, String> excerpts = new LinkedHashMap<>();
+        for (RetrievalResult result : results) {
+            for (RetrievalEvidence source : result.evidence()) {
+                relevance.merge(source.evidenceId(), result.score(), Math::max);
+                excerpts.putIfAbsent(source.evidenceId(), boundedExcerpt(result.content()));
+            }
+        }
+        return evidence.stream()
+                .map(source -> new Citation(
+                        source,
+                        relevance.getOrDefault(source.evidenceId(), source.confidence()),
+                        excerpts.get(source.evidenceId())))
+                .toList();
+    }
+
+    private ChatEvidence view(RetrievalEvidence evidence) {
+        return new ChatEvidence(
+                evidence.evidenceId(),
+                evidence.repositoryId(),
+                evidence.repository(),
+                evidence.filePath(),
+                evidence.startLine(),
+                evidence.endLine(),
+                evidence.commitSha(),
+                evidence.analyzer(),
+                evidence.confidence(),
+                sourceLinks.create(
+                        evidence.provider(), evidence.repositoryUrl(), evidence.commitSha(),
+                        evidence.filePath(), evidence.startLine(), evidence.endLine()));
+    }
+
+    private VerifiedDiagram diagram(ChatCommand command, Set<String> relationIds) {
+        if (relationIds.isEmpty() && !explicitDiagramRequest(command.question())) {
+            return null;
+        }
+        try {
+            return diagrams.generate(new DiagramCommand(
+                            command.question(),
+                            command.serviceIds(),
+                            DiagramType.AUTO,
+                            Set.of(),
+                            relationIds))
+                    .orElse(null);
+        } catch (DiagramRequestException ignored) {
+            // Retrieval may contain a relation whose other endpoint is outside the selected scope.
+            // A missing diagram must never turn a grounded textual answer into a failure.
+            return null;
+        }
+    }
+
+    private static boolean explicitDiagramRequest(String question) {
+        String normalized = question.toLowerCase(java.util.Locale.ROOT);
+        return normalized.contains("diagram")
+                || normalized.contains("mermaid")
+                || normalized.contains("flow")
+                || normalized.contains("architecture")
+                || normalized.contains("диаграм")
+                || normalized.contains("схем");
+    }
+
+    private static List<RetrievalEvidence> deduplicateEvidence(List<RetrievalEvidence> evidence) {
+        Map<UUID, RetrievalEvidence> unique = new LinkedHashMap<>();
+        evidence.stream()
+                .sorted(Comparator.comparingDouble(RetrievalEvidence::confidence).reversed())
+                .forEach(item -> unique.putIfAbsent(item.evidenceId(), item));
+        return List.copyOf(unique.values());
+    }
+
+    private static String boundedExcerpt(String content) {
+        if (content == null || content.isBlank()) {
+            return null;
+        }
+        String value = content.strip();
+        return value.length() <= 1_000 ? value : value.substring(0, 999) + "…";
+    }
+
+}

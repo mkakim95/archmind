@@ -1,0 +1,310 @@
+package kz.kazdream.archmind.indexing.infrastructure.persistence;
+
+import static kz.kazdream.archmind.indexing.infrastructure.persistence.IndexingPersistenceSupport.databaseTime;
+
+import java.sql.Types;
+import java.time.Instant;
+import java.util.UUID;
+import kz.kazdream.archmind.indexing.domain.IndexingCancellation;
+import kz.kazdream.archmind.indexing.domain.IndexingFailure;
+import kz.kazdream.archmind.indexing.domain.IndexingJobStatus;
+import kz.kazdream.archmind.indexing.domain.IndexingProgress;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+final class JdbcIndexingJobLifecycleStore {
+
+    /** Recorded as the job's last error so a cancelled run explains itself in the history. */
+    private static final String CANCELLATION_REASON = "CANCELLED_BY_OPERATOR";
+
+    private final JdbcClient jdbc;
+    private final JdbcIndexingBranchFrontier frontier;
+
+    JdbcIndexingJobLifecycleStore(JdbcClient jdbc, JdbcIndexingBranchFrontier frontier) {
+        this.jdbc = jdbc;
+        this.frontier = frontier;
+    }
+
+    void updateCommitMetadata(UUID jobId, Instant authoredAt, Instant committedAt) {
+        jdbc.sql("""
+                        UPDATE repository_commit rc
+                        SET authored_at = COALESCE(:authoredAt, authored_at),
+                            committed_at = COALESCE(:committedAt, committed_at)
+                        FROM indexed_commit ic
+                        JOIN indexing_job j ON j.indexed_commit_id = ic.id
+                        WHERE j.id = :jobId AND rc.id = ic.commit_id
+                        """)
+                .param("authoredAt", databaseTime(authoredAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("committedAt", databaseTime(committedAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("jobId", jobId)
+                .update();
+    }
+
+    boolean heartbeat(UUID jobId, IndexingProgress progress, Instant heartbeatAt) {
+        // The write is the read: the same statement that publishes progress reports whether an
+        // operator asked this run to stop, so watching for a cancellation costs no extra query.
+        var cancelRequested = jdbc.sql("""
+                        UPDATE indexing_job
+                        SET total_files = :total,
+                            processed_files = :processed,
+                            skipped_files = :skipped,
+                            deleted_files = :deleted,
+                            failed_files = :failed,
+                            excluded_files = :excluded,
+                            context_total_files = :contextTotal,
+                            context_read_files = :contextRead,
+                            heartbeat_at = :at,
+                            updated_at = :at
+                        WHERE id = :jobId AND status = 'RUNNING'
+                        RETURNING cancel_requested_at IS NOT NULL AS cancel_requested
+                        """)
+                .param("total", progress.totalFiles())
+                .param("processed", progress.processedFiles())
+                .param("skipped", progress.skippedFiles())
+                .param("deleted", progress.deletedFiles())
+                .param("failed", progress.failedFiles())
+                .param("excluded", progress.excludedFiles())
+                .param("contextTotal", progress.contextTotalFiles())
+                .param("contextRead", progress.contextReadFiles())
+                .param("at", databaseTime(heartbeatAt))
+                .param("jobId", jobId)
+                .query(Boolean.class)
+                .optional();
+        requireOne(cancelRequested.isPresent() ? 1 : 0, jobId, "heartbeat");
+        return cancelRequested.orElse(false);
+    }
+
+    /**
+     * Ends a run an operator stopped.
+     *
+     * <p>The counters are kept exactly as the run left them: what a cancelled index did reach is
+     * still in the index, and hiding how far it came would only make the partial state harder to
+     * reason about.
+     */
+    void markCancelled(UUID jobId, IndexingProgress progress, Instant transitionedAt) {
+        int updated = jdbc.sql("""
+                        UPDATE indexing_job
+                        SET status = 'CANCELLED',
+                            total_files = :total,
+                            processed_files = :processed,
+                            skipped_files = :skipped,
+                            deleted_files = :deleted,
+                            failed_files = :failed,
+                            excluded_files = :excluded,
+                            context_total_files = :contextTotal,
+                            context_read_files = :contextRead,
+                            claim_at = NULL,
+                            heartbeat_at = NULL,
+                            finished_at = :at,
+                            last_error = :reason,
+                            failure_detail = NULL,
+                            cancel_requested_at = COALESCE(cancel_requested_at, :at),
+                            updated_at = :at
+                        WHERE id = :jobId AND status = 'RUNNING'
+                        """)
+                .param("total", progress.totalFiles())
+                .param("processed", progress.processedFiles())
+                .param("skipped", progress.skippedFiles())
+                .param("deleted", progress.deletedFiles())
+                .param("failed", progress.failedFiles())
+                .param("excluded", progress.excludedFiles())
+                .param("contextTotal", progress.contextTotalFiles())
+                .param("contextRead", progress.contextReadFiles())
+                .param("reason", CANCELLATION_REASON)
+                .param("at", databaseTime(transitionedAt))
+                .param("jobId", jobId)
+                .update();
+        requireOne(updated, jobId, "cancel");
+        retireIndexedCommit(jobId, transitionedAt);
+    }
+
+    IndexingCancellation requestCancellation(UUID jobId, Instant requestedAt) {
+        int stopped = jdbc.sql("""
+                        UPDATE indexing_job
+                        SET status = 'CANCELLED',
+                            claim_at = NULL,
+                            heartbeat_at = NULL,
+                            finished_at = :at,
+                            last_error = :reason,
+                            failure_detail = NULL,
+                            cancel_requested_at = :at,
+                            updated_at = :at
+                        WHERE id = :jobId AND status IN ('ACCEPTED', 'RETRYABLE')
+                        """)
+                .param("reason", CANCELLATION_REASON)
+                .param("at", databaseTime(requestedAt))
+                .param("jobId", jobId)
+                .update();
+        if (stopped == 1) {
+            retireIndexedCommit(jobId, requestedAt);
+            return IndexingCancellation.CANCELLED;
+        }
+        int asked = jdbc.sql("""
+                        UPDATE indexing_job
+                        SET cancel_requested_at = COALESCE(cancel_requested_at, :at),
+                            updated_at = :at
+                        WHERE id = :jobId AND status = 'RUNNING'
+                        """)
+                .param("at", databaseTime(requestedAt))
+                .param("jobId", jobId)
+                .update();
+        return asked == 1
+                ? IndexingCancellation.CANCELLATION_REQUESTED
+                : IndexingCancellation.ALREADY_FINISHED;
+    }
+
+    /**
+     * Retires the commit a cancelled job was indexing.
+     *
+     * <p>The commit was never indexed to the end, so it must not stay claimable or be mistaken for
+     * a frontier candidate. Retiring it is the same treatment a superseded job's commit receives.
+     */
+    private void retireIndexedCommit(UUID jobId, Instant transitionedAt) {
+        updateIndexedCommit(jobId, "RETIRED", transitionedAt, CANCELLATION_REASON, transitionedAt);
+    }
+
+    void markEmbeddingPending(UUID jobId, IndexingProgress progress, Instant transitionedAt) {
+        updateTerminalLike(
+                jobId,
+                progress,
+                IndexingJobStatus.EMBEDDING_PENDING,
+                null,
+                null,
+                transitionedAt);
+        updateIndexedCommit(jobId, "EMBEDDING_PENDING", null, null, transitionedAt);
+    }
+
+    void markRetryable(
+            UUID jobId,
+            IndexingProgress progress,
+            Instant availableAt,
+            IndexingFailure failure,
+            Instant transitionedAt) {
+        updateTerminalLike(
+                jobId,
+                progress,
+                IndexingJobStatus.RETRYABLE,
+                availableAt,
+                failure,
+                transitionedAt);
+        updateIndexedCommit(jobId, "PENDING", null, null, transitionedAt);
+    }
+
+    void markFailed(
+            UUID jobId,
+            IndexingProgress progress,
+            IndexingFailure failure,
+            Instant transitionedAt) {
+        updateTerminalLike(
+                jobId,
+                progress,
+                IndexingJobStatus.FAILED,
+                null,
+                failure,
+                transitionedAt);
+        updateIndexedCommit(jobId, "FAILED", transitionedAt, failure.summary(), transitionedAt);
+    }
+
+    void markCompleted(UUID jobId, Instant transitionedAt) {
+        frontier.advance(jobId, transitionedAt);
+        int updated = jdbc.sql("""
+                        UPDATE indexing_job target
+                        SET status = 'COMPLETED', finished_at = :at, updated_at = :at
+                        FROM indexed_commit target_commit
+                        WHERE target.id = :jobId
+                          AND target.status = 'EMBEDDING_PENDING'
+                          AND target_commit.id = target.indexed_commit_id
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM indexing_job other
+                              JOIN indexed_commit other_commit
+                                ON other_commit.id = other.indexed_commit_id
+                              WHERE other.id <> target.id
+                                AND other_commit.repository_id = target_commit.repository_id
+                                AND other_commit.branch_id = target_commit.branch_id
+                                AND (
+                                    ((other.created_at, other.id) < (target.created_at, target.id)
+                                        AND other.status = 'EMBEDDING_PENDING')
+                                )
+                          )
+                        """)
+                .param("at", databaseTime(transitionedAt))
+                .param("jobId", jobId)
+                .update();
+        requireOne(updated, jobId, "complete");
+        updateIndexedCommit(jobId, "SUCCEEDED", transitionedAt, null, transitionedAt);
+    }
+
+    private void updateTerminalLike(
+            UUID jobId,
+            IndexingProgress progress,
+            IndexingJobStatus status,
+            Instant availableAt,
+            IndexingFailure failure,
+            Instant transitionedAt) {
+        int updated = jdbc.sql("""
+                        UPDATE indexing_job
+                        SET status = :status,
+                            total_files = :total,
+                            processed_files = :processed,
+                            skipped_files = :skipped,
+                            deleted_files = :deleted,
+                            failed_files = :failed,
+                            excluded_files = :excluded,
+                            context_total_files = :contextTotal,
+                            context_read_files = :contextRead,
+                            available_at = COALESCE(:availableAt, available_at),
+                            finished_at = CASE WHEN :status = 'FAILED' THEN :at ELSE NULL END,
+                            last_error = :failureSummary,
+                            failure_detail = :failureDetail,
+                            heartbeat_at = :at,
+                            updated_at = :at
+                        WHERE id = :jobId AND status IN ('RUNNING', 'EMBEDDING_PENDING')
+                        """)
+                .param("status", status.name())
+                .param("total", progress.totalFiles())
+                .param("processed", progress.processedFiles())
+                .param("skipped", progress.skippedFiles())
+                .param("deleted", progress.deletedFiles())
+                .param("failed", progress.failedFiles())
+                .param("excluded", progress.excludedFiles())
+                .param("contextTotal", progress.contextTotalFiles())
+                .param("contextRead", progress.contextReadFiles())
+                .param("availableAt", databaseTime(availableAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("failureSummary", failure == null ? null : failure.summary(), Types.VARCHAR)
+                .param("failureDetail", failure == null ? null : failure.detail(), Types.VARCHAR)
+                .param("at", databaseTime(transitionedAt))
+                .param("jobId", jobId)
+                .update();
+        requireOne(updated, jobId, status.name().toLowerCase());
+    }
+
+    private void updateIndexedCommit(
+            UUID jobId,
+            String status,
+            Instant completedAt,
+            String error,
+            Instant transitionedAt) {
+        int updated = jdbc.sql("""
+                        UPDATE indexed_commit ic
+                        SET status = :status,
+                            completed_at = :completedAt,
+                            last_error = :error,
+                            updated_at = :at
+                        FROM indexing_job j
+                        WHERE j.id = :jobId AND ic.id = j.indexed_commit_id
+                        """)
+                .param("status", status)
+                .param("completedAt", databaseTime(completedAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("error", error, Types.VARCHAR)
+                .param("at", databaseTime(transitionedAt))
+                .param("jobId", jobId)
+                .update();
+        requireOne(updated, jobId, "indexed commit transition");
+    }
+
+    private static void requireOne(int updated, UUID jobId, String operation) {
+        if (updated != 1) {
+            throw new IllegalStateException("cannot " + operation + " indexing job " + jobId);
+        }
+    }
+}

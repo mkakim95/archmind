@@ -1,0 +1,36 @@
+package kz.kazdream.archmind.source.infrastructure.github;
+
+import kz.kazdream.archmind.source.application.port.out.SourceLinkBuilder;
+import kz.kazdream.archmind.source.domain.SourceLinkFormats;
+import kz.kazdream.archmind.source.domain.SourceProvider;
+import org.springframework.stereotype.Component;
+
+@Component
+public class GitHubSourceLinkBuilder implements SourceLinkBuilder {
+
+    @Override
+    public SourceProvider provider() {
+        return SourceProvider.GITHUB;
+    }
+
+    @Override
+    public String create(
+            String repositoryUrl,
+            String commitSha,
+            String path,
+            Integer startLine,
+            Integer endLine) {
+        String sha = SourceLinkFormats.commitSha(commitSha);
+        String encodedPath = SourceLinkFormats.encodeRepositoryPath(path);
+        String projectUrl = SourceLinkFormats.webProjectUrl(repositoryUrl);
+        return projectUrl + "/blob/" + sha + "/" + encodedPath + lineAnchor(startLine, endLine);
+    }
+
+    private static String lineAnchor(Integer startLine, Integer endLine) {
+        Integer effectiveEnd = SourceLinkFormats.effectiveEndLine(startLine, endLine);
+        if (effectiveEnd == null) {
+            return "";
+        }
+        return effectiveEnd.equals(startLine) ? "#L" + startLine : "#L" + startLine + "-L" + effectiveEnd;
+    }
+}

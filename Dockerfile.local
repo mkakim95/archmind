@@ -1,0 +1,33 @@
+FROM maven:3.9.12-eclipse-temurin-21 AS build
+
+WORKDIR /workspace
+
+COPY pom.xml ./
+RUN mvn --batch-mode --no-transfer-progress dependency:go-offline
+
+COPY backend ./backend
+COPY frontend ./frontend
+
+RUN mvn --batch-mode --no-transfer-progress \
+    -Dmaven.test.skip=true \
+    package
+
+FROM eclipse-temurin:21-jre-noble
+
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system archmind \
+    && useradd --system --gid archmind --home-dir /app --shell /usr/sbin/nologin archmind
+
+WORKDIR /app
+
+COPY --from=build --chown=archmind:archmind /workspace/target/archmind.jar ./archmind.jar
+
+USER archmind
+
+EXPOSE 8080
+
+ENV JAVA_OPTS=""
+
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -XX:+ExitOnOutOfMemoryError -jar /app/archmind.jar"]

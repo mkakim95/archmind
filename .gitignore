@@ -1,0 +1,23 @@
+# Java and Maven
+target/
+*.log
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Environment and credentials
+.env
+.env.*
+*.pem
+*.key
+credentials.*
+
+# IDE and operating system
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Local tooling
+.tool-versions

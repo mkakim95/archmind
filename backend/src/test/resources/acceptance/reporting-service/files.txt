@@ -1,0 +1,7 @@
+src/main/java/com/acme/reporting/LegacyReport.java
+src/main/java/com/acme/reporting/SourceClient.java
+src/main/java/com/acme/reporting/ReportQueries.java
+src/main/java/com/acme/reporting/ReportingController.java
+src/main/java/com/acme/reporting/ReportingEvents.java
+src/main/java/com/acme/reporting/ReportingPersistence.java
+src/main/resources/application.yml

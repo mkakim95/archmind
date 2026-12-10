@@ -1,0 +1,255 @@
+package kz.kazdream.archmind.retrieval.application;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import kz.kazdream.archmind.linking.domain.ProjectionAvailability;
+import kz.kazdream.archmind.linking.domain.ProjectionReadResult;
+import kz.kazdream.archmind.llm.EmbeddingProperties;
+import kz.kazdream.archmind.llm.application.port.out.EmbeddingModelException;
+import kz.kazdream.archmind.llm.application.port.out.EmbeddingModelPort;
+import kz.kazdream.archmind.retrieval.application.port.in.HybridRetrievalUseCase;
+import kz.kazdream.archmind.retrieval.application.port.out.RetrievalQueryPort;
+import kz.kazdream.archmind.retrieval.application.port.out.ArchitecturePathQueryPort;
+import kz.kazdream.archmind.retrieval.application.port.out.ProjectionFactQueryPort;
+import kz.kazdream.archmind.retrieval.application.port.out.RetrievalQueryPort.RetrievalCandidate;
+import kz.kazdream.archmind.retrieval.domain.HybridRetrievalResponse;
+import kz.kazdream.archmind.retrieval.domain.RetrievalEvidence;
+import kz.kazdream.archmind.retrieval.domain.RetrievalRequest;
+import kz.kazdream.archmind.retrieval.domain.RetrievalResult;
+import kz.kazdream.archmind.retrieval.domain.RetrievalResultType;
+import kz.kazdream.archmind.retrieval.domain.PathRetrievalRequest;
+import kz.kazdream.archmind.retrieval.domain.PathRetrievalResponse;
+import kz.kazdream.archmind.retrieval.domain.RetrievedPath;
+import kz.kazdream.archmind.linking.domain.PathAvailability;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+@Service
+public class HybridRetrievalService implements HybridRetrievalUseCase {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(HybridRetrievalService.class);
+
+    private final RetrievalQueryPort queries;
+    private final EmbeddingModelPort embeddingModel;
+    private final EmbeddingProperties embeddingProperties;
+    private final RetrievalIntentRegistry intents;
+    private final ProjectionFactQueryPort projectionFacts;
+    private final ArchitecturePathQueryPort paths;
+
+    @Autowired
+    public HybridRetrievalService(
+            RetrievalQueryPort queries,
+            EmbeddingModelPort embeddingModel,
+            EmbeddingProperties embeddingProperties,
+            RetrievalIntentRegistry intents,
+            ProjectionFactQueryPort projectionFacts,
+            ArchitecturePathQueryPort paths) {
+        this.queries = queries;
+        this.embeddingModel = embeddingModel;
+        this.embeddingProperties = embeddingProperties;
+        this.intents = intents;
+        this.projectionFacts = projectionFacts;
+        this.paths = paths;
+    }
+
+    @Override
+    public HybridRetrievalResponse retrieve(RetrievalRequest request) {
+        RetrievalIntent intent = intents.recognize(request.query());
+        if (intent.mode() == RetrievalIntent.Mode.DIRECT_FACT) {
+            StructuredFactIntent direct = intent.directFact();
+            if (direct.kind() == StructuredFactIntent.Kind.API_CALLER
+                    || direct.kind() == StructuredFactIntent.Kind.API_EXPOSURE) {
+                ProjectionReadResult<List<RetrievalCandidate>> exact =
+                        projectionFacts.findHttpFacts(
+                                direct, request.serviceIds(), request.limit());
+                return response(
+                        request,
+                        exact.value(),
+                        true,
+                        List.of(),
+                        exact.availability(),
+                        null);
+            }
+            List<RetrievalCandidate> exact = queries.findExactFacts(
+                    direct, request.serviceIds(), request.limit());
+            return response(request, exact, true, List.of(), null, null);
+        }
+
+        int candidateLimit = Math.min(100, Math.max(request.limit() * 3, 20));
+        List<RetrievalCandidate> candidates = new ArrayList<>();
+        candidates.addAll(queries.findRelations(request.query(), request.serviceIds(), candidateLimit));
+        candidates.addAll(queries.findNodes(request.query(), request.serviceIds(), candidateLimit));
+        candidates.addAll(queries.searchText(request.query(), request.serviceIds(), candidateLimit));
+        if (embeddingProperties.enabled()) {
+            try {
+                List<float[]> vectors = embeddingModel.embed(List.of(request.query()));
+                candidates.addAll(queries.searchSemantic(
+                        vectors.getFirst(), request.serviceIds(), candidateLimit));
+            } catch (EmbeddingModelException exception) {
+                LOGGER.warn("Semantic query embedding unavailable; continuing with database retrieval");
+            }
+        }
+        if (intent.mode() == RetrievalIntent.Mode.FLOW_EXPLANATION) {
+            Set<UUID> seedEvidenceIds = candidates.stream()
+                    .sorted(Comparator.comparingDouble(RetrievalCandidate::rawScore).reversed()
+                            .thenComparing(RetrievalCandidate::key))
+                    .limit(10)
+                    .flatMap(candidate -> candidate.evidence().stream())
+                    .map(RetrievalEvidence::evidenceId)
+                    .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+            PathRetrievalResponse pathResponse = paths.findPaths(new PathRetrievalRequest(
+                    request.query(), intent.seedIdentifier(), request.serviceIds(), seedEvidenceIds));
+            return response(
+                    request,
+                    candidates,
+                    false,
+                    pathResponse.paths(),
+                    pathResponse.projectionAvailability(),
+                    pathResponse.pathAvailability());
+        }
+        return response(request, candidates, false, List.of(), null, null);
+    }
+
+    private HybridRetrievalResponse response(
+            RetrievalRequest request,
+            List<RetrievalCandidate> candidates,
+            boolean direct,
+            List<RetrievedPath> paths,
+            ProjectionAvailability projectionAvailability,
+            PathAvailability pathAvailability) {
+        Map<String, Accumulator> combined = new LinkedHashMap<>();
+        candidates.forEach(candidate -> combined
+                .computeIfAbsent(candidate.key(), ignored -> new Accumulator(candidate))
+                .add(candidate));
+        List<Accumulator> ranked = combined.values().stream()
+                .sorted(Comparator.comparingDouble(Accumulator::score).reversed()
+                        .thenComparing(Accumulator::key))
+                .toList();
+
+        List<RetrievalResult> results = new ArrayList<>();
+        int characters = 0;
+        for (Accumulator candidate : ranked) {
+            if (results.size() >= request.limit() || characters >= request.maxContextCharacters()) {
+                break;
+            }
+            int remaining = request.maxContextCharacters() - characters;
+            String content = truncate(candidate.content(), remaining);
+            if (content.isEmpty()) {
+                break;
+            }
+            results.add(candidate.toResult(content));
+            characters += content.length();
+        }
+        return new HybridRetrievalResponse(
+                request.query(),
+                direct,
+                characters,
+                results,
+                paths,
+                projectionAvailability,
+                pathAvailability);
+    }
+
+    private static String truncate(String content, int limit) {
+        if (limit <= 0) {
+            return "";
+        }
+        if (content.length() <= limit) {
+            return content;
+        }
+        if (limit == 1) {
+            return "…";
+        }
+        return content.substring(0, limit - 1) + "…";
+    }
+
+    private static final class Accumulator {
+        private final String key;
+        private final java.util.UUID serviceId;
+        private String title;
+        private String content;
+        private final kz.kazdream.archmind.retrieval.domain.RetrievedRelation relation;
+        private final Map<String, RetrievalEvidence> evidence = new LinkedHashMap<>();
+        private double structured;
+        private double graph;
+        private double text;
+        private double semantic;
+
+        private Accumulator(RetrievalCandidate first) {
+            this.key = first.key();
+            this.serviceId = first.serviceId();
+            this.title = first.title();
+            this.content = first.content();
+            this.relation = first.relation();
+        }
+
+        private void add(RetrievalCandidate candidate) {
+            if (candidate.content().length() > content.length()) {
+                content = candidate.content();
+                title = candidate.title();
+            }
+            candidate.evidence().forEach(item -> evidence.putIfAbsent(item.identity(), item));
+            double score = Math.max(0, Math.min(1, candidate.rawScore()));
+            switch (candidate.type()) {
+                case STRUCTURED_FACT -> structured = Math.max(structured, score);
+                case GRAPH_RELATION -> graph = Math.max(graph, score);
+                case TEXT_MATCH -> text = Math.max(text, score);
+                case SEMANTIC_MATCH -> semantic = Math.max(semantic, score);
+                case HYBRID_MATCH -> throw new IllegalArgumentException("HYBRID_MATCH is a fused result type");
+            }
+        }
+
+        private String key() {
+            return key;
+        }
+
+        private double score() {
+            if (structured > 0) {
+                return structured;
+            }
+            if (graph > 0) {
+                return Math.min(1, 0.85 * graph + 0.15 * Math.max(text, semantic));
+            }
+            if (text > 0 && semantic > 0) {
+                return Math.min(1, 0.45 * text + 0.55 * semantic + 0.1);
+            }
+            return Math.max(0.45 * text, 0.55 * semantic);
+        }
+
+        private RetrievalResultType type() {
+            if (structured > 0) {
+                return RetrievalResultType.STRUCTURED_FACT;
+            }
+            if (graph > 0) {
+                return RetrievalResultType.GRAPH_RELATION;
+            }
+            if (text > 0 && semantic > 0) {
+                return RetrievalResultType.HYBRID_MATCH;
+            }
+            return text > 0 ? RetrievalResultType.TEXT_MATCH : RetrievalResultType.SEMANTIC_MATCH;
+        }
+
+        private String content() {
+            return content;
+        }
+
+        private RetrievalResult toResult(String boundedContent) {
+            return new RetrievalResult(
+                    key,
+                    serviceId,
+                    type(),
+                    score(),
+                    title,
+                    boundedContent,
+                    List.copyOf(evidence.values()),
+                    relation);
+        }
+    }
+}

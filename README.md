@@ -1,0 +1,964 @@
+# ArchMind
+
+ArchMind is an internal, evidence-grounded architecture knowledge application.
+It is deliberately packaged as one modular monolith: one Git repository, one
+Spring Boot process, one executable JAR, one embedded Vue production bundle,
+and one application image. PostgreSQL with pgvector is the only datastore.
+Corporate GitLab access, webhook configuration, image publication, and runtime
+startup are intentionally performed only by the company's authorized operator
+or CI runner inside the internal network.
+
+This repository implements implementation steps 0 through 11:
+
+- the Spring Boot 4.1.0 / Java 21 application and Vue 3 foundation;
+- the complete provider-neutral PostgreSQL knowledge schema, persistence ports,
+  JDBC mappings, and storage integration tests;
+- the repository-agnostic service catalog, including transactional repository and
+  branch configuration, activation, indexing status reads, and REST APIs;
+- authenticated GitLab and GitHub push ingress behind one provider-neutral source
+  boundary, catalog-aware change events, validated project/branch access, typed
+  commit diffs, commit-pinned file reads, and immutable source links;
+- durable, idempotent incremental and manual-full indexing jobs, a lease-aware
+  single worker, atomic file/fact/chunk replacement, and pending embedding work.
+- AST-based Spring MVC and outbound HTTP analysis, OpenAPI ingestion, and a
+  post-index, order-independent cross-service architecture projection.
+- evidence-backed Kafka, JPA, JDBC, PostgreSQL, ClickHouse, and secret-safe
+  Spring/existing-Kubernetes configuration analysis.
+- leased embedding generation, structured/lexical/semantic hybrid retrieval,
+  deterministic fusion, confirmed multi-service path search, active-service
+  scoping, and bounded context assembly;
+- evidence-grounded chat with direct PostgreSQL answers, schema-bound Spring AI
+  explanations, fail-closed claim validation, immutable citations, and durable
+  multi-service history.
+- verified REST, Kafka, data-access, and combined Mermaid projections built only
+  from confidence-qualified stored relations/interactions, with deterministic
+  limits and edge-to-source evidence.
+- a complete Vue interface for multi-service chat, catalog registration and
+  editing, manual reindexing, live indexing status, verified architecture
+  details, immutable evidence links, safe Mermaid rendering, and runtime LLM
+  provider configuration.
+- a two-repository PostgreSQL/pgvector acceptance harness, branch-frontier and
+  restart/failure verification, real-browser packaged-UI smoke tests, a
+  zero-skip release gate, and the shared corporate GitLab deployment contract.
+
+## Toolchain
+
+| Component | Pinned version |
+| --- | --- |
+| Spring Boot | 4.1.0 |
+| Spring AI BOM | 2.0.0 |
+| Java | 21 |
+| Maven Wrapper | 3.3.4 / Maven 3.9.12 |
+| Lombok | 1.18.46 |
+| Node.js | 24.18.0 LTS |
+| npm | 11.18.0 |
+| Mermaid | 11.12.2 in `package-lock.json` |
+| Vue | 3.5.40 in `package-lock.json` |
+| Vite | 8.1.5 in `package-lock.json` |
+| Vitest | 4.1.10 in `package-lock.json` |
+| PostgreSQL image | PostgreSQL 18 + pgvector 0.8.5 |
+
+The root Maven build installs the pinned Node/npm toolchain below `target/`;
+global Node and npm installations are not used by the combined build.
+
+## Repository layout
+
+```text
+backend/     Spring Boot sources, Flyway migrations, and tests
+frontend/    Official Vue TypeScript/Router scaffold and application shell
+docs/        Implementation plan and decisions
+Dockerfile   Reproducible single-application image
+Dockerfile.local
+              Public-image build used only by the local Compose stack
+docker-compose.yml
+              Local ArchMind, PostgreSQL/pgvector, and Ollama stack
+pom.xml      The only Maven project and executable build
+```
+
+All backend boundaries are in-process packages under
+`kz.kazdream.archmind`. There are no deployable sub-applications or separate
+frontend runtime.
+
+## Build and test
+
+Requirements for the combined build:
+
+- Java 21;
+- a Docker-compatible daemon when running the PostgreSQL/pgvector integration
+  tests;
+- internet access on the first run to download the Maven and npm artifacts.
+
+Run the reproducible combined build from the repository root:
+
+```bash
+./mvnw clean verify
+```
+
+This command installs Node 24.18.0 and npm 11.18.0 locally, runs `npm ci`,
+type-checks and builds Vue, copies `frontend/dist` into the Spring Boot static
+resources, runs the Vue component/user-flow and Mermaid render tests, runs the
+Java tests, and creates `target/archmind.jar`.
+
+If Docker is unavailable, unit and mapping tests still run and the
+Testcontainers integration suite is reported as skipped. With Docker running,
+the suite provisions `pgvector/pgvector:0.8.5-pg18`, migrates an empty database,
+and verifies the extension, constraints, supported fact/relation types,
+uniqueness, source-aware retirement, text search, chat citations, and embedding
+lifecycle. Catalog integration tests additionally verify transactional
+registration, duplicate rejection, branch retirement/reactivation, activation,
+active-service lookup, and indexing status round trips. Indexing integration
+tests cover commit idempotency, stale-lease recovery, and atomic removal of
+obsolete facts, chunks, evidence, and embeddings. Diagram tests verify stable
+serialization, scope and evidence filtering, malicious selection rejection,
+configured graph limits, and parsing/SVG rendering with the pinned Mermaid
+version.
+
+Docker Desktop releases whose daemon cannot run the current Testcontainers
+Ryuk image can run the same suite with cleanup delegated to JUnit:
+
+```bash
+TESTCONTAINERS_RYUK_DISABLED=true ./mvnw clean verify
+```
+
+Inspect the executable to confirm that it contains the frontend:
+
+```bash
+jar tf target/archmind.jar | grep 'BOOT-INF/classes/static/'
+```
+
+### MVP release gate
+
+`./mvnw clean verify` is the normal development build. A run that skips
+Testcontainers because Docker is unavailable is not release evidence. The MVP
+gate requires Docker, rejects every skipped Java test, verifies the embedded
+Vue bundle and Flyway migrations, checks prohibited scope, and validates the
+corporate GitLab/Harbor deployment contract. Run the full gate only on the
+authorized corporate CI runner or internal host; image publication and
+deployment remain the responsibility of the included shared pipeline.
+To use Playwright's bundled Chromium:
+
+```bash
+cd frontend
+npm run test:e2e:install
+cd ..
+./scripts/verify-mvp-release.sh
+```
+
+Alternatively, use an already-installed Chrome browser:
+
+```bash
+PLAYWRIGHT_CHANNEL=chrome \
+./scripts/verify-mvp-release.sh
+```
+
+On Docker 20.10 daemons that cannot run the current Testcontainers Ryuk image,
+prefix either gate command with `TESTCONTAINERS_RYUK_DISABLED=true`.
+
+Without `ARCHMIND_BASE_URL`, the script verifies only the repository artifact
+and deployment contract. Set it to a deployed URL ending in `/archmind` to wait
+for both `/archmind/` and a live JSON array from
+`/archmind/api/services`, then run the real-browser smoke suite. The deployed
+image identity is taken from the corporate pipeline/registry receipt rather
+than inferred from an HTTP URL.
+
+The retained 2026-07-22 verification predates the V10/V11 architecture
+projection and is not release evidence for the current schema. Regenerate the
+receipt with `./scripts/verify-mvp-release.sh`; the gate must run every Java and
+Vue test without skips and migrate a fresh PostgreSQL 18/pgvector database
+through the current Flyway version. Playwright and live image smoke remain for
+the authorized runner when the required browser/runtime is available.
+
+The Docker-backed acceptance run writes job IDs, fixture commit SHAs, changed
+file reads, and database snapshots to
+`target/release-verification/mvp-acceptance-evidence.json`. See
+[the MVP verification contract](docs/mvp-verification.md) for the 14-item
+definition-of-done matrix, expected fixtures, failure scenarios, and production
+acceptance record.
+
+### Independent frontend build
+
+Use the pinned versions from `.nvmrc` and `frontend/package.json`:
+
+```bash
+cd frontend
+npm ci
+npm test
+npm run build
+```
+
+For local UI development only, `npm run dev` starts Vite. It is not a production
+service; the production application serves the compiled assets from Spring
+Boot.
+
+## Vue interface
+
+The packaged application exposes hash-based routes that reload through the
+single Spring Boot root resource without a separate frontend server:
+
+| Route | Workflow |
+| --- | --- |
+| `/#/chat` | Select one or more active services, ask a question, and inspect answer evidence and an optional verified diagram |
+| `/#/services` | List, register, edit, activate, and manually reindex services |
+| `/#/services/{id}` | Inspect the last indexed commit, live/recent jobs, verified APIs, Kafka relations, tables, and service dependencies |
+| `/#/settings` | Select, test, save, enable, and hot-apply an LLM provider without restarting ArchMind |
+
+The details view derives architecture sections from verified relation and
+interaction read models. Projection-backed REST and dependency sections expose
+their availability; a non-`READY` projection is never rendered as a factual
+empty list.
+Active indexing jobs are polled with a bounded timer that stops on a terminal
+state or when the view is left. The catalog reads every unfinished run through a
+single request, so watching an index costs the same whether the catalog holds
+one service or fifty, and it refreshes the catalog rows only when a run changes
+state. The cadence starts at two seconds and relaxes as a run goes on, pauses
+while the browser tab is hidden, and backs off while the backend is unreachable.
+A run reports its two passes — the repository-wide context read and the analysis
+of each file — as a labelled progress bar with an estimate of the time left, on
+both the catalog card and the service page. A queued or running job can be
+stopped from the service page: a queued one stops at once, a running one stops
+at its next file boundary and keeps whatever it had already indexed, with its
+commit retired rather than advanced to the branch frontier.
+Mermaid runs in strict mode and rendered SVG is
+checked for executable content before insertion; a diagram failure does not
+hide the textual answer or its evidence.
+
+## Run locally
+
+The complete local stack contains ArchMind, PostgreSQL 18 with pgvector, and an
+OpenAI-compatible Ollama embedding endpoint. On first startup it also downloads
+the required 768-dimension `nomic-embed-text:v1.5` model into a persistent
+volume. Model-generated chat remains disabled until an operator enables a chat
+model on `/#/settings`; direct structured answers continue to work without one:
+
+```bash
+docker compose up --build
+```
+
+Open `http://localhost:8080/archmind/` after the `archmind` container becomes
+healthy. PostgreSQL data and the Ollama model are preserved in named volumes
+across restarts. View status and logs with:
+
+```bash
+docker compose ps
+docker compose logs --follow archmind
+```
+
+`docker compose down` stops the stack without deleting local data. To recreate
+the database and model cache from scratch, use `docker compose down --volumes`.
+
+The local stack accepts the following optional host environment variables:
+
+| Environment variable | Default |
+| --- | --- |
+| `ARCHMIND_PORT` | `8080` |
+| `POSTGRES_PORT` | `5432` |
+| `OLLAMA_PORT` | `11434` |
+| `DB_NAME` | `archmind` |
+| `DB_USERNAME` | `archmind` |
+| `DB_PASSWORD` | `archmind-local` |
+| `JAVA_OPTS` | `-Xms128m -Xmx512m` |
+| `ARCHMIND_GITLAB_API_BASE_URL` | `https://gitlab.com/api/v4` |
+| `ARCHMIND_GITLAB_ACCESS_TOKEN` | empty |
+| `ARCHMIND_GITLAB_WEBHOOK_SECRET` | empty |
+| `ARCHMIND_GITHUB_API_BASE_URL` | `https://api.github.com` |
+| `ARCHMIND_GITHUB_ACCESS_TOKEN` | empty |
+| `ARCHMIND_GITHUB_WEBHOOK_SECRET` | empty |
+| `ARCHMIND_SETTINGS_ENCRYPTION_KEY` | empty; required to persist API keys |
+| `ARCHMIND_SETTINGS_ADMIN_TOKEN` | empty; Settings writes are disabled |
+| `ARCHMIND_SETTINGS_ALLOW_LOOPBACK_WRITES` | `false`; local-development escape hatch |
+| `ARCHMIND_SETTINGS_ALLOWED_PROVIDER_ORIGINS` | empty |
+| `ARCHMIND_LINKING_POLL_INTERVAL` | `1s` |
+| `ARCHMIND_LINKING_INITIAL_DELAY` | `0s` |
+| `ARCHMIND_LINKING_LEASE_DURATION` | `2m` |
+| `ARCHMIND_LINKING_HEARTBEAT_INTERVAL` | `2s`; must be shorter than the lease duration |
+| `ARCHMIND_LINKING_MAX_JOBS_PER_POLL` | `100` |
+| `ARCHMIND_RETRIEVAL_PATHS_ENABLED` | `false`; enable only after full reindex and projection smoke tests |
+| `ARCHMIND_CHAT_RATE_LIMIT_ENABLED` | `true`; disable only where another component already limits chat |
+| `ARCHMIND_CHAT_RATE_LIMIT_PER_CLIENT_PERMITS` | `20` |
+| `ARCHMIND_CHAT_RATE_LIMIT_PER_CLIENT_WINDOW` | `1m` |
+| `ARCHMIND_CHAT_RATE_LIMIT_GLOBAL_PERMITS` | `600` |
+| `ARCHMIND_CHAT_RATE_LIMIT_GLOBAL_WINDOW` | `1h` |
+
+For example, pass a token without committing it:
+
+```bash
+ARCHMIND_GITHUB_ACCESS_TOKEN=your-token docker compose up --build
+```
+
+### IntelliJ Spring Boot run
+
+When ArchMind runs from IntelliJ instead of the application container, start
+only its dependencies:
+
+```bash
+docker compose up -d postgres ollama
+docker compose run --rm ollama-model
+./mvnw process-resources
+```
+
+Reload the Maven project after changes to `pom.xml`, then configure these
+environment variables in the Spring Boot run configuration:
+
+```text
+DB_URL=jdbc:postgresql://localhost:5432/archmind
+DB_USERNAME=archmind
+DB_PASSWORD=archmind-local
+ARCHMIND_EMBEDDING_ENABLED=true
+ARCHMIND_EMBEDDING_BASE_URL=http://localhost:11434/v1
+```
+
+`process-resources` builds Vue and copies `frontend/dist` into the Spring Boot
+static resource output. Restart Spring Boot after rebuilding the frontend
+because the root welcome-page mapping is established during application
+startup.
+
+For a host-process development run instead of Compose, start only PostgreSQL:
+
+Start PostgreSQL 18 with pgvector:
+
+```bash
+docker run --name archmind-postgres --rm \
+  -e POSTGRES_DB=archmind \
+  -e POSTGRES_USER=archmind \
+  -e POSTGRES_PASSWORD=archmind-local \
+  -p 5432:5432 \
+  pgvector/pgvector:0.8.5-pg18
+```
+
+In another terminal, build and start the executable:
+
+```bash
+./mvnw clean package
+DB_URL=jdbc:postgresql://localhost:5432/archmind \
+DB_USERNAME=archmind \
+DB_PASSWORD=archmind-local \
+java -jar target/archmind.jar
+```
+
+Open `http://localhost:8080/archmind/`. Flyway runs automatically and must be
+allowed to execute `CREATE EXTENSION IF NOT EXISTS vector` on first startup.
+
+Runtime database settings:
+
+| Environment variable | Default |
+| --- | --- |
+| `DB_URL` | `jdbc:postgresql://localhost:5432/archmind` |
+| `DB_USERNAME` | `archmind` |
+| `DB_PASSWORD` | empty |
+| `FLYWAY_ENABLED` | `true` |
+| `PORT` | `8080` |
+
+Chat-model calls are disabled by default. Configure them at `/#/settings`.
+ArchMind supports native Ollama and Anthropic protocols, Azure OpenAI, and an
+OpenAI-compatible adapter with presets for OpenAI, DeepSeek, Kimi, Gemini,
+Mistral, Groq, xAI, OpenRouter, Together, Fireworks, Perplexity, LM Studio, and
+vLLM. The selected configuration is resolved at the start of every chat turn,
+so a saved enabled revision applies to the next request without an application
+restart. Direct structured answers and confirmed insufficient-data refusals do
+not call a model.
+
+API credentials are encrypted with AES-256-GCM before PostgreSQL persistence.
+Generate the deployment master key outside the repository, for example with
+`openssl rand -base64 32`, and provide it as
+`ARCHMIND_SETTINGS_ENCRYPTION_KEY`. Enable Settings writes with
+`ARCHMIND_SETTINGS_ADMIN_TOKEN`. For an explicitly local development process,
+`ARCHMIND_SETTINGS_ALLOW_LOOPBACK_WRITES=true` permits direct socket-loopback
+requests without a token; it must not be used behind a proxy. Custom provider
+origins must also appear in
+the comma-separated `ARCHMIND_SETTINGS_ALLOWED_PROVIDER_ORIGINS` allowlist.
+Built-in exact origins and literal loopback endpoints are allowed directly;
+redirects and cloud metadata endpoints are rejected. Cloud configurations
+require an explicit acknowledgement that retrieved repository excerpts may be
+sent to that provider.
+
+Settings is the only way to configure a chat model. The former
+`ARCHMIND_CHAT_*` plus Spring AI `ChatModel` fallback has been removed; a
+deployment without an enabled Settings revision refuses chat-model calls
+instead of routing them elsewhere. The retained `ARCHMIND_CHAT_RETRIEVAL_LIMIT`,
+`ARCHMIND_CHAT_MAX_CONTEXT_CHARACTERS`, and
+`ARCHMIND_CHAT_MINIMUM_EVIDENCE_CONFIDENCE` variables bound retrieval and
+grounding, not the provider. See
+[LLM provider settings](docs/llm-settings.md) for the provider matrix, fields,
+API contract, security model, and Docker networking notes.
+
+`POST /api/chat` is admission controlled before it reaches retrieval, embedding,
+or the chat model, so a retry loop or a forgotten browser tab cannot spend the
+provider budget. Every turn passes two limits: one for the calling client,
+`ARCHMIND_CHAT_RATE_LIMIT_PER_CLIENT_PERMITS` per
+`ARCHMIND_CHAT_RATE_LIMIT_PER_CLIENT_WINDOW`, and one for the deployment as a
+whole, `ARCHMIND_CHAT_RATE_LIMIT_GLOBAL_PERMITS` per
+`ARCHMIND_CHAT_RATE_LIMIT_GLOBAL_WINDOW`. A refused turn costs no provider call
+and answers `429` with a `Retry-After` header and the code `CHAT_RATE_LIMITED`
+or `CHAT_QUOTA_EXCEEDED`. Each limit is a token bucket: a client may spend its
+permits at once, then earns one back every window divided by permits.
+
+The client is the remote address the servlet container reports, which behind a
+proxy is only as trustworthy as that proxy, and a chat session identifier is
+chosen by the caller rather than issued to it; the deployment-wide quota is the
+limit that still holds when the address is shared, forged, or rotated. Counters
+are held in the application instance, so a replicated deployment admits up to
+replicas x permits, and restarting it clears them. Refusals appear on the
+Prometheus endpoint through the `status` tag of the `http.server.requests`
+meter.
+
+Repository providers are configured only through runtime environment variables.
+Each registered service names its provider, and only that provider's adapter
+reads it. GitLab:
+
+| Environment variable | Default |
+| --- | --- |
+| `ARCHMIND_GITLAB_API_BASE_URL` | `https://gitlab.com/api/v4` |
+| `ARCHMIND_GITLAB_ACCESS_TOKEN` | empty |
+| `ARCHMIND_GITLAB_WEBHOOK_SECRET` | empty; webhook ingress unavailable |
+| `ARCHMIND_GITLAB_CONNECT_TIMEOUT` | `3s` |
+| `ARCHMIND_GITLAB_READ_TIMEOUT` | `10s` |
+
+GitHub (github.com or GitHub Enterprise):
+
+| Environment variable | Default |
+| --- | --- |
+| `ARCHMIND_GITHUB_API_BASE_URL` | `https://api.github.com` |
+| `ARCHMIND_GITHUB_ACCESS_TOKEN` | empty |
+| `ARCHMIND_GITHUB_WEBHOOK_SECRET` | empty; webhook ingress unavailable |
+| `ARCHMIND_GITHUB_CONNECT_TIMEOUT` | `3s` |
+| `ARCHMIND_GITHUB_READ_TIMEOUT` | `20s` |
+
+For GitHub Enterprise, set the API base URL to the instance's REST root, for
+example `https://github.example.com/api/v3`. Public github.com repositories can
+be read without a token, but the unauthenticated rate limit is low enough that a
+personal access token with `public_repo` (or `repo` for private repositories) is
+recommended for indexing.
+
+The access token must be able to read every registered project and branch.
+Catalog registration and source-configuration changes validate that access;
+rate limits and transient failures return retryable service-unavailable
+responses, while missing or mismatched projects and branches are rejected as
+permanent configuration errors.
+
+## Service catalog API
+
+Catalog endpoints are available below the `/archmind` application context. The
+controller-relative paths are:
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /api/services` | Register a source repository for indexing |
+| `GET /api/services` | List all active and inactive services |
+| `GET /api/services/{id}` | Inspect one service and its indexing read model |
+| `PUT /api/services/{id}` | Replace mutable catalog configuration |
+| `DELETE /api/services/{id}` | Remove a service and its ArchMind-owned indexed data |
+| `PATCH /api/services/{id}/activation` | Activate or deactivate a service |
+| `GET /api/services/{id}/status` | Read activation and indexing status |
+| `POST /api/services/{id}/reindex` | Request a commit-pinned full reindex |
+| `GET /api/services/{id}/indexing-jobs` | List recent durable indexing jobs |
+| `GET /api/services/{id}/indexing-jobs/{jobId}` | Inspect job progress and failure status |
+| `POST /api/services/{id}/indexing-jobs/{jobId}/cancel` | Ask a queued or running job to stop |
+| `GET /api/indexing-jobs/active` | Read every unfinished job across the catalog in one request |
+| `GET /api/service-groups` | List the group tree ordered by materialized path |
+| `POST /api/service-groups` | Create a top-level group or a subgroup |
+| `PUT /api/service-groups/{id}` | Rename a group or move it under another parent |
+| `DELETE /api/service-groups/{id}` | Delete a group that holds no services or subgroups |
+
+Groups are an optional operator-owned taxonomy over the catalog. They nest
+through `parentGroupId` up to ten levels and carry a `path` of slugs derived
+from the group names, which is unique among siblings. A service references at
+most one group through the optional `groupId` of its create and update request;
+omitting it leaves the service ungrouped. Renaming or moving a group rewrites
+the paths of its whole subtree in one transaction, and a group that still holds
+services or subgroups is rejected with `GROUP_NOT_EMPTY` instead of cascading a
+delete. Groups never affect indexing, retrieval, or chat scope.
+
+Every service declares its `provider` (`GITLAB` or `GITHUB`). `providerProjectId`
+is the provider's own numeric project/repository id; it may be omitted, in which
+case ArchMind resolves it from `repositoryUrl` through that provider's API
+before registration completes.
+
+Repository URLs and branch refs are normalized on write. Service names are
+unique, and so is each `(provider, providerProjectId)` pair. Catalog edits cannot
+set indexing results, including detected repository technology. The indexing
+module uses the in-process `CatalogIndexingStatusPort`, and only a successful
+status update advances `lastIndexedCommit`. During indexing ArchMind selects
+the dominant language and framework from repository evidence, records an exact
+framework version when it can be determined safely, and may record the dominant
+build tool. Unknown properties are omitted rather than guessed. Provider,
+repository, provider project, and indexed-branch
+changes are rejected with
+`SOURCE_CHANGE_REQUIRES_DEACTIVATION` while a service is active; deactivation
+must be a separate completed request before the source edit. After deactivation,
+an accepted source change transactionally retires the old source's active files,
+evidence, chunks, embeddings, and supported knowledge and resets the service to
+`NOT_INDEXED`. A repository-URL change creates a new repository identity rather
+than rewriting the old one, while a branch change keeps the repository identity
+but retires its old active knowledge. Immutable historical evidence and its
+original repository URL remain available to citations already stored in chat
+history. Reactivate the service, then request and complete a new full index
+before relying on the reconfigured service or its webhooks.
+
+Do not commit real credentials in `.env`, YAML, or source files.
+
+Register each repository, then request its mandatory initial full index before
+relying on push webhooks. Language and framework are intentionally absent from
+the request because they are detected from the commit-pinned repository:
+
+```bash
+curl --fail-with-body \
+  --request POST http://localhost:8080/archmind/api/services \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "name": "source-service",
+    "provider": "GITLAB",
+    "repositoryUrl": "https://gitlab.example.com/platform/source-service.git",
+    "providerProjectId": 4101,
+    "indexedBranch": "main",
+    "active": true
+  }'
+```
+
+A GitHub repository is registered the same way. Omitting `providerProjectId`
+lets ArchMind resolve it from the repository URL:
+
+```bash
+curl --fail-with-body \
+  --request POST http://localhost:8080/archmind/api/services \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "name": "consumer-service",
+    "provider": "GITHUB",
+    "repositoryUrl": "https://github.com/owner/consumer-service",
+    "indexedBranch": "main",
+    "active": true
+  }'
+
+curl --fail-with-body \
+  --request POST http://localhost:8080/archmind/api/services/SERVICE_UUID/reindex
+
+curl --fail-with-body \
+  http://localhost:8080/archmind/api/services/SERVICE_UUID/indexing-jobs
+```
+
+Repeat this for the second repository and wait for job status `COMPLETED` plus
+catalog status `SUCCEEDED`. A first push with no successful branch frontier is
+not allowed to masquerade as a complete repository index.
+
+## Grounded chat API
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /api/chat` | Ask a question for one or more selected service IDs |
+| `POST /api/chat/messages` | Equivalent message-oriented ask endpoint |
+| `GET /api/chat/sessions/{id}` | Read durable messages, selections, modes, and citations |
+| `POST /api/diagrams` | Generate a verified REST, Kafka, data, or combined projection |
+
+Exact supported relation questions are formatted directly from PostgreSQL.
+Explanatory questions pass only bounded retrieved context to the approved model.
+The structured response is validated claim by claim: unknown evidence IDs,
+uncited claims, invented relations, and relation endpoint/type mismatches cannot
+reach rendered text. When no supported claim remains, the response is exactly
+`Недостаточно данных для подтверждённого ответа.` Provider failures are returned
+separately as `503 CHAT_PROVIDER_FAILURE`.
+
+Answered chat responses can include an optional `diagram`. A direct relation
+answer constrains it to the retrieved, cited relation IDs; an explicit diagram
+question can request an automatic type projection when no relation subset was
+retrieved.
+
+## Verified diagrams
+
+`POST /api/diagrams` accepts a question, one-to-fifty selected service IDs, an
+optional `AUTO`, `REST`, `KAFKA`, `DATA`, or `COMBINED` type, and optional stable
+node/edge selections. Supplied selections are validated against the complete
+verified projection, so unknown or out-of-scope IDs fail with
+`INVALID_DIAGRAM_SELECTION` and cannot reach Mermaid output.
+
+Legacy Kafka/data diagrams read supported relations. REST and verified flow
+diagrams read only confirmed interactions whose selected services are active,
+successfully indexed, projection-`READY`, and backed by every required active
+evidence role. Output ordering, node identifiers, escaping, and graph caps are
+deterministic. Each returned edge and node carries stable IDs and evidence IDs;
+the response also includes all commit-pinned source links. A `READY` query with
+no eligible edge returns `204 No Content`; a non-`READY` query returns its
+projection availability and must not masquerade as an empty graph. Node and
+edge caps are configured by `ARCHMIND_DIAGRAM_MAX_NODES` and
+`ARCHMIND_DIAGRAM_MAX_EDGES`.
+
+## Repository webhooks and source boundary
+
+Each provider has its own authenticated push ingress:
+
+| Provider | Endpoint | Authentication |
+| --- | --- | --- |
+| GitLab | `POST /archmind/api/gitlab/webhooks/push` | `X-Gitlab-Token` equal to `ARCHMIND_GITLAB_WEBHOOK_SECRET` |
+| GitHub | `POST /archmind/api/github/webhooks/push` | `X-Hub-Signature-256` HMAC of the raw body keyed with `ARCHMIND_GITHUB_WEBHOOK_SECRET` |
+
+Missing or invalid credentials are rejected before the JSON payload is parsed or
+a change event is published. Unknown projects, inactive services, and branches
+other than the catalog's indexed branch receive an acknowledged `IGNORED`
+response and do not start work. Deliveries that carry nothing to index — a
+GitHub `ping`, a tag push, a branch deletion — are acknowledged as `IGNORED`
+with reason `NO_INDEXABLE_CHANGE`.
+
+An accepted response includes a stable identity composed from provider, project,
+normalized branch, and target commit. The indexing event sink persists this as
+the idempotency key, so duplicate deliveries resolve to the same durable job.
+
+Each provider client uses bounded connection/read timeouts and classifies missing
+resources, denied access, rate limiting, transient failures, and malformed
+responses. Diff entries retain `ADDED`, `MODIFIED`, `DELETED`, and `RENAMED`
+semantics. Target content is always read at the event's target commit and is
+never requested for deleted files. Evidence links use the registered project
+URL plus an immutable commit SHA and the provider's own blob and line-anchor
+syntax.
+
+In GitLab, open the project webhook settings, use the externally reachable
+ArchMind URL ending in `/archmind/api/gitlab/webhooks/push`, copy the exact value of
+`ARCHMIND_GITLAB_WEBHOOK_SECRET` into the secret-token field, enable only Push
+events, and leave SSL verification enabled. In GitHub, open **Settings →
+Webhooks → Add webhook**, use the URL ending in
+`/archmind/api/github/webhooks/push`, set the content type to
+`application/json`, copy `ARCHMIND_GITHUB_WEBHOOK_SECRET` into the secret field,
+and select only the Push event. Use a test push only after the initial full job
+succeeds; verify the returned stable project/branch/commit identity and the
+matching job in service details. Note that a webhook needs an ArchMind URL the
+provider can reach — a local instance behind NAT will not receive github.com
+deliveries, so use manual reindexing there.
+
+## Incremental indexing
+
+One in-process worker claims at most one durable job at a time. Webhook jobs
+load only the commit diff; manual jobs enumerate the configured branch once at
+its pinned head and reconcile drift. Added and modified content is skipped when
+both its SHA-256 hash and composite analyzer version are unchanged. Deleted and
+renamed paths retire their provenance, remove obsolete chunks and embedding
+records, and retain shared facts that still have active evidence elsewhere.
+
+A manual job never holds the repository in memory. It streams the pinned
+snapshot twice — once to collect the repository-wide analysis context from the
+paths an analyzer asks for, once to analyze and store every file — and keeps one
+file on the heap at a time, so peak memory follows the largest file rather than
+repository size. `ARCHMIND_INDEXING_SNAPSHOT_CONTENT_CACHE` (default `16MB`)
+bounds the file text carried between the two passes so the second one does not
+read it from the provider again; `0` disables it.
+
+### Excluding files from the index
+
+Not every file of a repository carries architecture knowledge. Lock files,
+minified bundles, build output, vendored dependencies, generated sources, and
+binary assets would otherwise be chunked and embedded like source, which costs
+embeddings and pushes real code out of a top-k semantic search.
+
+`archmind.indexing.exclusions` decides what is kept out. Path rules —
+`ARCHMIND_INDEXING_EXCLUDED_PATH_PATTERNS` (Ant-style globs, case sensitive) and
+`ARCHMIND_INDEXING_EXCLUDED_EXTENSIONS` (suffixes, case insensitive) — are
+applied to the file listing of a commit before any content is read, so an
+excluded file is never downloaded, chunked, embedded, or stored.
+`ARCHMIND_INDEXING_MAX_FILE_SIZE` (default `512KB`, `0` disables) needs the file
+text, so it saves the analysis and the embedding but not the download. Each list
+is replaced as a whole by its environment variable, given as comma-separated
+values.
+
+The shipped defaults in `application.yml` are conventions, not knowledge about
+any particular repository: a repository that keeps sources under a path such as
+`build/` or `gen/` should replace them. Widening the rules is applied on the
+next index — anything indexed under an earlier configuration is reconciled away
+as drift by a full index, and by its next change for an incremental one. A
+webhook job still downloads a changed file before excluding it, because the
+provider reports a diff rather than a filtered one; the analysis, storage, and
+embedding are skipped either way. Every excluded file is counted in the job's
+`excludedFiles`, next to `totalFiles` rather than inside it, so an index far
+smaller than its repository can be explained without reading a log.
+
+A full index reads repository-wide analysis context before it analyzes anything.
+That pass moves no file counter, so the job publishes it as `contextTotalFiles`
+and `contextReadFiles`: a run that spends minutes there is visibly working
+instead of appearing stuck at zero.
+
+Analysis creates `PENDING` embedding work and stops at `EMBEDDING_PENDING`.
+Step 7 leases that work in bounded, idempotent batches and advances the job to
+`COMPLETED` only after every current chunk is durably `READY`; only that
+transition advances the catalog's last indexed commit. Exact matching vectors
+are reused during file replacement, while removed or renamed-file vectors are
+deleted before they can be retrieved.
+
+The embedding contract is fixed to the company-managed
+`nomic-embed-text:v1.5` deployment, version `1.5.0`, 768 dimensions, and cosine
+distance. Source content is `COMPANY_NETWORK_ONLY`; calls are disabled by
+default. Set `ARCHMIND_EMBEDDING_ENABLED=true` and
+`ARCHMIND_EMBEDDING_BASE_URL` only for the approved internal OpenAI-compatible
+endpoint. Batch size, retry count/delay, lease, polling, and timeouts have
+separate `ARCHMIND_EMBEDDING_*` settings in `application.yml`.
+
+### Failure recovery
+
+Jobs, file replacements, evidence, chunks, and embedding work are durable. On
+restart the worker reclaims only an expired lease and replays the same job
+idempotently. Work is serialized at the branch's last successful frontier, so
+a delayed retry cannot overwrite a newer commit. A manual full index reconciles
+the current branch head and supersedes obsolete queued work.
+
+A single file that fails permanently — unusual syntax, content an analyzer
+cannot make sense of — is counted in `failedFiles` and the run continues with the
+rest of the repository, so one awkward file never cancels a whole index. A
+provider or database failure is not the file's own and still abandons the run for
+its bounded retry. `archmind.indexing.file-failure-tolerance` sets when a run
+gives up instead: it aborts once permanent file failures exceed both
+`ARCHMIND_INDEXING_MIN_FAILED_FILES` (default `5`) and
+`ARCHMIND_INDEXING_MAX_FAILED_FILE_RATIO` of the discovered files (default
+`0.1`), and reports `INDEXING_FILE_FAILURE_LIMIT` without a further attempt,
+since repeating deterministic analyzer failures would not change the outcome.
+
+- `RETRYABLE` means the source or database failure was transient; restore
+  connectivity and leave the job intact for its bounded retry.
+- `FAILED` is terminal. Correct the repository, parser, or provider condition,
+  then request a manual full index at the current branch head. A job that failed
+  on `INDEXING_FILE_FAILURE_LIMIT` names the files in the job log.
+- `EMBEDDING_PENDING` means analysis is durable but current chunks are not all
+  READY. Restore the approved endpoint; never advance the catalog or edit
+  vector rows manually.
+- During a PostgreSQL outage, restore the same persistent database and restart
+  one ArchMind instance. Flyway validates before work resumes.
+- A chat timeout returns `CHAT_PROVIDER_FAILURE`; it never fabricates or
+  persists an assistant answer. Direct structured answers remain available.
+
+Job APIs and logs expose service, job, branch, commit, counts, attempts,
+timestamps, duration, a sanitized failure class, and — for a failed or retryable
+job — a redacted failure detail: the exception chain and its top application
+stack frames, capped at 4000 characters. Redaction replaces URL credentials,
+secret-looking parameters, authorization headers, and provider access tokens
+with `***`. Set `ARCHMIND_INDEXING_RECORD_FAILURE_DETAIL=false` to store the
+failure class alone. Job APIs never include source text or full provider
+response bodies.
+
+## Cross-service architecture projection
+
+After a successful indexed commit, a durable reconciliation job runs every
+registered capability resolver over generic stored nodes, relations, and
+evidence. Each resolver declares the generic node and relation types it reads,
+and for each type how far it reaches — the reconciled service, other published
+services, or both — and how much of the fact it needs: identity and attributes
+only, or identity with every supporting evidence source. The job loads the union
+of those declarations and nothing else, so a capability that links within one
+repository never pulls the cross-service graph, and a capability that links
+across repositories reads other services as a lookup index rather than in full.
+
+Facts of other services are read on demand for the peers a service actually
+referenced, and the evidence behind a cross-service match is loaded afterwards
+for the facts that matched. A fact identified during matching but gone or
+unsupported when its evidence is requested leaves the interaction unconfirmed;
+it is never published as an interaction without sources.
+
+Reconciliation atomically publishes a recomputable bipartite projection:
+
+```text
+SERVICE -> CANONICAL_RESOURCE -> SERVICE
+```
+
+Canonical resource kinds and interaction types are open strings. Current
+adapters conventionally emit `EVENT_CHANNEL`, `DATA_RESOURCE`, and
+`API_ENDPOINT`; unknown future kinds are persisted and rendered with a generic
+fallback. Linking core contains no Java/Spring/Kafka/JDBC types and never
+selects behavior from repository or service names.
+
+Every interaction has a deterministic UUID, resolver/version, confidence, and
+required evidence roles. Active reads require a `READY` frontier for the exact
+catalog commit and resolver/analysis contract, plus active evidence for every
+required role. Reconciliation uses a leased `SKIP LOCKED` queue; computation is
+outside the publish transaction, and commit/generation are rechecked before
+replacement. A stale indexing completion cannot roll catalog metadata back or
+enqueue obsolete work.
+
+Migrations V10/V11 mark legacy indexes `REINDEX_REQUIRED`, because stored
+legacy facts do not contain the namespace and call-site attributes needed by
+the resolvers. Deploy with `ARCHMIND_RETRIEVAL_PATHS_ENABLED=false`, run one
+manual full reindex for every active service, wait for projection `READY`, and
+smoke-test direct HTTP facts, dependencies, RU/EN paths, citations, and Mermaid
+step IDs before enabling paths. Reconciliation without reindex is insufficient
+for this upgrade.
+
+## Hybrid retrieval
+
+The in-process retrieval interface combines supported architecture relations,
+the active cross-service interaction projection, PostgreSQL full-text matches,
+and pgvector cosine neighbors. SQL applies the selected active-service set
+before ranking, results retain repository/commit/file/line evidence, shared
+chunks are fused deterministically, and the final context is size-bounded.
+Recognizable Kafka/table facts continue to read their existing structured
+relations. HTTP direct facts read only the active interaction projection and
+return projection availability when it is not ready.
+
+Flow questions search deterministic confirmed paths only when at least two
+services are selected and every selected frontier is `READY`. Text or semantic
+retrieval may choose path seeds, but cannot create an edge. Paths bypass hybrid
+candidate fusion, are bounded to six interactions by default (hard maximum
+eight), and require at least `0.8` confidence per interaction. Equivalent RU
+and EN flow intents use the same generic retrieval mode and ordered path IDs.
+
+See [the retrieval evaluation set](docs/retrieval-evaluation.md) for the
+expected exact, semantic, scope-isolation, no-match, and stale-content cases.
+
+## Repository technology detection
+
+Technology is detector output, not service configuration. A complete index
+stores file-scoped signals and reduces them to at most four commit-scoped
+properties in a fixed order: primary language, primary framework, framework
+version when unambiguous, and build tool. Exact ties, incomplete legacy
+baselines, conflicting versions, and unsupported declarations remain unset
+instead of being guessed. Catalog metadata changes only when that indexed
+commit succeeds; every summary retains detector, immutable commit, file, and
+line provenance when a safe line is available.
+
+The current adapter catalog recognizes common source-file languages and inertly
+inspects Maven and Gradle manifests for Spring Boot. Build scripts are never
+executed, POM external entities are disabled, and unresolved Gradle version
+catalog aliases remain unsupported until a repository-level adapter can prove
+their cross-file relationship.
+
+## Java REST analysis
+
+Java source files are parsed with JavaParser rather than regular expressions.
+The analyzer combines Spring class/method mappings and records controller code
+symbols, inbound API endpoints, request/response types, source line evidence,
+and `EXPOSES_API` relations. Spring placeholders and conditional mappings are
+retained with reduced confidence and an explicit unresolved marker.
+
+OpenFeign declarations, WebClient chains, and RestTemplate calls produce
+outbound `CODE_SYMBOL kind=HTTP_CLIENT_CALL` observations even when their target
+is dynamic. File analysis performs no catalog/database lookup and never writes
+a cross-service `CALLS_HTTP` architecture relation. After indexing, the HTTP
+capability resolver compares stored target identity, exact method, and
+placeholder-aware path against generic service aliases and exposed endpoints.
+Only one unambiguous match becomes confirmed caller/exposure interactions;
+dynamic, ambiguous, and currently unmatched calls remain available for later
+reconciliation without entering verified paths.
+
+YAML, YML, or JSON files named with `openapi`/`swagger`, or declaring a
+top-level OpenAPI/Swagger version marker, are ingested as OpenAPI 3.x or
+Swagger 2.x documents. Their operation symbols, schema types, endpoint facts,
+and evidence coexist with code-derived evidence; source-specific operation
+symbols keep declaration/code type conflicts visible.
+
+Supported and explicitly unsupported HTTP libraries are listed in
+`HttpClientExtensionRegistry`. Adding support requires a dedicated AST
+extractor and fixtures. Known unsupported imports (currently JDK HttpClient,
+OkHttp, Apache HttpClient, and Retrofit) are emitted with an `UNSUPPORTED`
+analysis status and are never guessed from broad method-name or URL patterns.
+Spring RestClient and Spring HTTP interfaces are also registry-visible but are
+not yet supported extractors.
+
+## Event, data-access, and configuration analysis
+
+The event/data analyzer recognizes Spring `KafkaTemplate`/`KafkaOperations`,
+Kafka client `Producer`/`ProducerRecord`, and `@KafkaListener`. Static topics,
+consumer groups, and event types produce normalized `KAFKA_TOPIC`,
+`KAFKA_EVENT`, `PRODUCES_EVENT`, and `CONSUMES_EVENT` facts. Topic patterns,
+method parameters, and unresolved expressions remain lower-confidence code
+observations and never create verified topic relations.
+
+The current Kafka capability derives a secret-free namespace hash only from an
+unambiguous explicit bootstrap-server list whose endpoints include ports. It
+does not assume `:9092`; conflicting Spring profile values intentionally
+produce a false negative. Linking consumes only the stored generic topic node
+and namespace attribute, so core code does not know the Spring property key.
+
+Explicit JPA `@Table` mappings and `JpaRepository`/`CrudRepository` ownership
+produce table and CRUD evidence. Persistent Entity fields contribute a
+structured table definition: explicit `@Column`/`@JoinColumn` names and
+`columnDefinition` values are retained, while Java types remain labeled as
+Java types and physical names controlled by a runtime naming strategy remain
+unverified. Entities without `@Table` remain unresolved. Static native
+`@Query` SQL and AST-confirmed Spring JDBC calls recognize
+`SELECT`/`INSERT`/`UPDATE`/`DELETE` tables; dynamic formatted table names remain
+observations. PostgreSQL is confirmed from the main JDBC URL, while
+ClickHouse is confirmed from ClickHouse-qualified clients/configuration. The
+database capability hashes the sanitized database family, host, effective
+driver port, and database. A table is eligible for a confirmed cross-service
+interaction only when its schema was explicit in SQL/JPA/DDL; an unqualified
+name depends on runtime `search_path` and remains at most `PROBABLE` rather than
+being rewritten to a guessed schema. These Java/Spring/JDBC extractors are
+current adapter capabilities, not requirements placed on indexed repositories.
+
+Query text is resolved from the scope that declares it: fields are read across
+the compilation unit, while a local variable only describes calls inside the
+method declaring it. Repositories that name every statement `sql` therefore
+keep one operation per method instead of sharing the first one found.
+
+## Schema-definition analysis
+
+The schema analyzer reads `.sql` files. `CREATE TABLE` declarations contribute
+`DATABASE_TABLE` facts with structured column names, exact declared types,
+nullability where explicit, primary/generated markers, and the exact source DDL
+when it fits the bounded definition payload (larger declarations keep the same
+source evidence link without embedding the full text).
+Both inline `REFERENCES` clauses and `FOREIGN KEY` constraints — whether
+declared in the table body or added by `ALTER TABLE` — become
+`REFERENCES_TABLE` relations between tables. Comments, string literals, and
+dollar-quoted bodies never contribute identifiers. A table observed in a query
+and the same table declared in a schema file resolve to one node, so foreign
+keys, definitions, and access facts describe the same table. Definitions are
+stored with their evidence and selected only from active sources; retiring a
+DDL safely falls back to an active Entity mapping or reports the structure as
+unavailable. Repositories without schema files are unaffected.
+
+The displayed SQL structure is one supported `CREATE TABLE` declaration, not a
+reconstruction of the database after an entire migration history. At present,
+`ALTER TABLE` analysis contributes verified foreign-key relations but does not
+apply add/drop/rename/type changes to synthesize a later table definition.
+
+The attribute-provenance migration deliberately does not copy mutable legacy
+node attributes into evidence snapshots. Run a manual full reindex once after
+deploying that migration so existing repositories populate their
+evidence-scoped table definitions.
+
+`application.yml`, `application.yaml`, and `application.properties` contribute
+non-secret repository context for placeholders, `@Value`, and
+`@ConfigurationProperties`. Existing Kubernetes ConfigMaps and non-secret
+environment values may refine that context; Kubernetes Secret documents are
+ignored and ArchMind adds no deployment manifests. Password/token/key-like
+values are redacted, resolved process environment variables are never read,
+and configuration-like files are not copied verbatim into searchable chunks.
+Safe context is persisted and reloaded for later incremental Java-only
+changes; ambiguous values are excluded rather than guessed.
+
+## Corporate deployment
+
+Deployment follows the same contract as `clickhouse-migration-service`.
+`.gitlab-ci.yml` publishes
+`harbor.pulsar.kazdream.kz/antifraud/archmind`, identifies the application as
+`archmind`, supplies the standard heap and Maven variables, and includes
+`pulsar/devops/ci-cd/pipelines/pipeline-java.yml` from `main`.
+
+The shared pipeline supplies its Maven settings, builds the combined Spring
+Boot/Vue artifact with the corporate Maven 3.9 image, creates the runtime image
+from the corporate OpenJDK 21 base, publishes it to Harbor, and owns deployment.
+The image starts `/app.jar`, honors `JAVA_OPTS`, and exits on an out-of-memory
+error. Runtime credentials and database/provider endpoints are injected by the
+deployment environment; they are not committed in an env file.
+
+ArchMind serves the UI and API below `/archmind`. Kubernetes-compatible health
+probes are available at `/archmind/actuator/health/liveness` and
+`/archmind/actuator/health/readiness`; Prometheus metrics are available at
+`/archmind/actuator/prometheus`. `docker-compose.yml` and `Dockerfile.local`
+exist only for local testing; production Compose, Kubernetes, and Helm
+deployment files remain intentionally absent.
+
+## Knowledge storage decisions
+
+The versioned Flyway migration provisions:
+
+- services, repositories, branches, commits, indexed commits/files, and jobs;
+- generic architecture nodes and relations with constrained MVP types;
+- first-class, multi-source evidence with repository/file/line/commit/analyzer
+  provenance and confidence;
+- searchable code chunks and provider-neutral embedding lifecycle metadata;
+- auditable chat sessions, messages, and evidence citations.
+
+Replacing a file retires its evidence and chunks instead of destroying audit
+history. Supported views expose only facts with active evidence, so retiring one
+source does not hide a fact or relation that still has another source.
+
+The Step 7 migration adds a `vector(768)` column and partial HNSW cosine index,
+pins active rows to the approved model/version/distance contract, and adds
+leased work metadata for safe retry. PostgreSQL/pgvector remains the only text,
+vector, fact, relation, and evidence store.
+
+See [docs/implementation-plan.md](docs/implementation-plan.md) for the complete
+sequence and explicit scope boundaries.

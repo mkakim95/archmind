@@ -1,0 +1,119 @@
+name: archmind-local
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.5-pg18
+    environment:
+      POSTGRES_DB: ${DB_NAME:-archmind}
+      POSTGRES_USER: ${DB_USERNAME:-archmind}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-archmind-local}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - archmind
+
+  ollama:
+    image: ollama/ollama:0.32.0
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test:
+        - CMD
+        - ollama
+        - list
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - archmind
+
+  ollama-model:
+    image: ollama/ollama:0.32.0
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-gemma3:4b}
+    entrypoint:
+      - /bin/sh
+      - -c
+    command:
+      - >-
+        (ollama show nomic-embed-text:v1.5 >/dev/null 2>&1 ||
+        ollama pull nomic-embed-text:v1.5) &&
+        (ollama show "$${OLLAMA_CHAT_MODEL}" >/dev/null 2>&1 ||
+        ollama pull "$${OLLAMA_CHAT_MODEL}")
+    restart: "no"
+    networks:
+      - archmind
+
+  # archmind:
+  #   image: archmind:local
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile.local
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #     ollama-model:
+  #       condition: service_completed_successfully
+  #   environment:
+  #     DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-archmind}
+  #     DB_USERNAME: ${DB_USERNAME:-archmind}
+  #     DB_PASSWORD: ${DB_PASSWORD:-archmind-local}
+  #     FLYWAY_ENABLED: "true"
+  #     ARCHMIND_EMBEDDING_ENABLED: "true"
+  #     ARCHMIND_EMBEDDING_BASE_URL: http://ollama:11434/v1
+  #     ARCHMIND_SETTINGS_ENCRYPTION_KEY: ${ARCHMIND_SETTINGS_ENCRYPTION_KEY:-}
+  #     ARCHMIND_SETTINGS_ADMIN_TOKEN: ${ARCHMIND_SETTINGS_ADMIN_TOKEN:-}
+  #     ARCHMIND_SETTINGS_ALLOW_LOOPBACK_WRITES: "false"
+  #     ARCHMIND_SETTINGS_ALLOWED_PROVIDER_ORIGINS: http://ollama:11434
+  #     ARCHMIND_GITLAB_API_BASE_URL: ${ARCHMIND_GITLAB_API_BASE_URL:-https://gitlab.com/api/v4}
+  #     ARCHMIND_GITLAB_ACCESS_TOKEN: ${ARCHMIND_GITLAB_ACCESS_TOKEN:-}
+  #     ARCHMIND_GITLAB_WEBHOOK_SECRET: ${ARCHMIND_GITLAB_WEBHOOK_SECRET:-}
+  #     ARCHMIND_GITHUB_API_BASE_URL: ${ARCHMIND_GITHUB_API_BASE_URL:-https://api.github.com}
+  #     ARCHMIND_GITHUB_ACCESS_TOKEN: ${ARCHMIND_GITHUB_ACCESS_TOKEN:-}
+  #     ARCHMIND_GITHUB_WEBHOOK_SECRET: ${ARCHMIND_GITHUB_WEBHOOK_SECRET:-}
+  #     JAVA_OPTS: "${JAVA_OPTS:--Xms128m -Xmx512m}"
+  #   ports:
+  #     - "${ARCHMIND_PORT:-8080}:8080"
+  #   healthcheck:
+  #     test:
+  #       - CMD
+  #       - curl
+  #       - --fail
+  #       - --silent
+  #       - --show-error
+  #       - http://localhost:8080/archmind/actuator/health/readiness
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 12
+  #     start_period: 60s
+  #   stop_grace_period: 30s
+  #   restart: unless-stopped
+  #   networks:
+  #     - archmind
+
+volumes:
+  postgres-data:
+  ollama-data:
+
+networks:
+  archmind:
+    driver: bridge
