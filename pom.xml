@@ -26,7 +26,6 @@
         <lombok.version>1.18.46</lombok.version>
         <javaparser.version>3.27.0</javaparser.version>
         <snakeyaml.version>2.6</snakeyaml.version>
-        <archunit.version>1.4.2</archunit.version>
         <frontend-maven-plugin.version>2.0.0</frontend-maven-plugin.version>
         <node.version>v24.18.0</node.version>
         <npm.version>11.18.0</npm.version>
@@ -103,22 +102,6 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>testcontainers-postgresql</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>testcontainers-junit-jupiter</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>com.tngtech.archunit</groupId>
-            <artifactId>archunit</artifactId>
-            <version>${archunit.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>

@@ -17,7 +17,8 @@ const router = createRouter({
       meta: { public: true },
     },
     {
-      path: '/chat',
+      path: '/chat/:sessionId?',
+      props: true,
       name: 'chat',
       component: () => import('../views/ChatView.vue'),
     },

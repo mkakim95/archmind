@@ -1,17 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { askChat } from '@/api/chat'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { askChat, getChatSession } from '@/api/chat'
 import { listServices } from '@/api/catalog'
-import type { CatalogService, ChatAnswer } from '@/api/types'
-import EvidenceList from '@/components/EvidenceList.vue'
-import MermaidDiagram from '@/components/MermaidDiagram.vue'
+import type { CatalogService, ConversationMessage } from '@/api/types'
+import ChatReply from '@/components/ChatReply.vue'
+import ChatSessionList from '@/components/ChatSessionList.vue'
+import CopyButton from '@/components/CopyButton.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { useI18n } from '@/i18n'
-import {
-  pathAvailabilityMessageKey,
-  projectionAvailabilityMessageKey,
-} from '@/lib/projectionAvailability'
 
+const props = defineProps<{ sessionId?: string }>()
+const router = useRouter()
 const MAX_SERVICE_SELECTION = 50
 const { locale, t } = useI18n()
 
@@ -22,9 +22,17 @@ const loadingServices = ref(true)
 const servicesError = ref('')
 const submitting = ref(false)
 const submitError = ref('')
-const answer = ref<ChatAnswer | null>(null)
-const sessionId = ref<string | undefined>()
-const lastQuestion = ref('')
+const messages = ref<ConversationMessage[]>([])
+const loadedId = ref<string>()
+const loadingSession = ref(false)
+const historyError = ref('')
+const archived = ref(false)
+const pendingQuestion = ref('')
+const revision = ref(0)
+let generation = 0
+const shareUrl = computed(() => loadedId.value
+  ? new URL(router.resolve({ name: 'chat', params: { sessionId: loadedId.value } }).href, window.location.href).href
+  : '')
 
 const activeServices = computed(() => services.value.filter((service) => service.active))
 const selectedServices = computed(() =>
@@ -35,21 +43,47 @@ const canSubmit = computed(
     question.value.trim().length > 0 &&
     selectedServiceIds.value.length > 0 &&
     selectedServiceIds.value.length <= MAX_SERVICE_SELECTION &&
-    !submitting.value,
+    !submitting.value && !loadingSession.value && !historyError.value && !archived.value,
 )
 const selectionLimitReached = computed(
   () => selectedServiceIds.value.length >= MAX_SERVICE_SELECTION,
 )
-const displayedAnswer = computed(() => {
-  if (!answer.value) return ''
-  const pathKey = pathAvailabilityMessageKey(answer.value.pathAvailability)
-  if (pathKey) return t(pathKey)
-  const projectionKey = projectionAvailabilityMessageKey(answer.value.projectionAvailability)
-  if (projectionKey) return t(projectionKey)
-  return answer.value.status === 'INSUFFICIENT_DATA'
-    ? t('chat.insufficientData')
-    : answer.value.answer
-})
+function activeSelection(ids: string[]) {
+  return ids.filter(id => activeServices.value.some(service => service.id === id))
+}
+
+async function openSession(id?: string) {
+  const token = ++generation
+  loadedId.value = undefined
+  messages.value = []
+  question.value = ''
+  pendingQuestion.value = ''
+  archived.value = false
+  submitting.value = false
+  submitError.value = ''
+  historyError.value = ''
+  loadingSession.value = !!id
+  if (!id) return
+  try {
+    const history = await getChatSession(id)
+    if (token !== generation) return
+    loadedId.value = history.sessionId
+    archived.value = history.status === 'ARCHIVED'
+    messages.value = history.messages
+    const last = [...history.messages].reverse().find(m => m.role === 'USER')
+    const scope = last?.selectedServiceIds ?? history.selectedServiceIds
+    selectedServiceIds.value = loadingServices.value ? scope : activeSelection(scope)
+  } catch (error) {
+    if (token === generation) historyError.value = errorMessage(error, t('chat.sessionError'))
+  } finally {
+    if (token === generation) loadingSession.value = false
+  }
+}
+
+watch(() => props.sessionId, id => {
+  if (!id || id !== loadedId.value) void openSession(id)
+}, { immediate: true })
+onBeforeUnmount(() => { generation++ })
 
 onMounted(loadServices)
 
@@ -72,22 +106,35 @@ async function submitQuestion() {
   if (!canSubmit.value) return
   submitting.value = true
   submitError.value = ''
-  answer.value = null
-  lastQuestion.value = question.value.trim()
+  const token = generation
+  const content = question.value.trim()
+  const scope = [...selectedServiceIds.value]
+  pendingQuestion.value = content
   try {
     const response = await askChat({
-      sessionId: sessionId.value,
-      question: lastQuestion.value,
-      serviceIds: [...selectedServiceIds.value],
-      responseLocale: locale.value,
+      sessionId: loadedId.value, question: content, serviceIds: scope, responseLocale: locale.value,
     })
-    answer.value = response
-    sessionId.value = response.sessionId
+    revision.value++
+    if (token !== generation) return
+    messages.value.push(
+      { id: response.messageId + '-question', role: 'USER', content, selectedServiceIds: scope, evidence: [] },
+      { id: response.messageId, role: 'ASSISTANT', content: response.answer,
+        selectedServiceIds: scope, mode: response.mode, status: response.status, evidence: response.evidence,
+        pathAvailability: response.pathAvailability, projectionAvailability: response.projectionAvailability,
+        details: { passages: response.passages ?? [], diagram: response.diagram } },
+    )
     question.value = ''
+    if (!loadedId.value) {
+      loadedId.value = response.sessionId
+      await router.push({ name: 'chat', params: { sessionId: response.sessionId } })
+    }
   } catch (error) {
-    submitError.value = errorMessage(error, t('chat.answerError'))
+    if (token === generation) submitError.value = errorMessage(error, t('chat.answerError'))
   } finally {
-    submitting.value = false
+    if (token === generation) {
+      submitting.value = false
+      pendingQuestion.value = ''
+    }
   }
 }
 
@@ -102,10 +149,7 @@ function clearSelection() {
 }
 
 function newConversation() {
-  sessionId.value = undefined
-  answer.value = null
-  lastQuestion.value = ''
-  submitError.value = ''
+  void router.push({ name: 'chat', params: { sessionId: '' } })
 }
 
 function selectionDisabled(serviceId: string): boolean {
@@ -174,6 +218,7 @@ function errorMessage(error: unknown, fallback: string): string {
       <div class="selector-footer">
         <span>{{ t('chat.scopeHint') }}</span>
       </div>
+      <ChatSessionList :revision="revision" :current="loadedId" />
     </aside>
 
     <div class="chat-workspace">
@@ -182,12 +227,42 @@ function errorMessage(error: unknown, fallback: string): string {
           <h1 id="chat-title">{{ t('chat.title') }}</h1>
           <p>{{ t('chat.description') }}</p>
         </div>
-        <button v-if="sessionId" class="button button--ghost" type="button" @click="newConversation">
-          {{ t('chat.newConversation') }}
-        </button>
+        <div class="chat-actions">
+          <CopyButton v-if="loadedId" :label="t('chat.share')" :text="shareUrl" />
+          <button v-if="loadedId || props.sessionId" class="button button--ghost" type="button" @click="newConversation">
+            {{ t('chat.newConversation') }}
+          </button>
+        </div>
       </div>
 
-      <form class="question-composer" @submit.prevent="submitQuestion">
+      <p v-if="loadingSession" role="status">{{ t('chat.loadingSession') }}</p>
+      <p v-if="historyError" class="error-banner" role="alert">{{ historyError }}
+        <button class="text-button" @click="openSession(props.sessionId)">{{ t('common.tryAgain') }}</button>
+      </p>
+      <div class="chat-transcript">
+        <template v-for="message in messages" :key="message.id">
+          <ChatReply v-if="message.role === 'ASSISTANT'" :message="message" />
+          <article v-else class="chat-question">
+            <strong>{{ message.role === 'USER' ? t('chat.you') : t('chat.system') }}</strong>
+            <p>{{ message.content }}</p>
+          </article>
+        </template>
+        <article v-if="pendingQuestion" class="chat-question">
+          <strong>{{ t('chat.you') }}</strong><p>{{ pendingQuestion }}</p>
+        </article>
+      </div>
+
+      <div v-if="submitting" class="answer-loading" role="status">
+        <span class="answer-loading__orb" aria-hidden="true"></span>
+        <div>
+          <strong>{{ t('chat.reviewingKnowledge') }}</strong>
+          <span>{{ t('chat.searchingScope', { count: selectedServiceIds.length }) }}</span>
+        </div>
+      </div>
+
+      <p v-if="submitError" class="error-banner" role="alert">{{ submitError }}</p>
+      <p v-if="archived">{{ t('chat.archived') }}</p>
+      <form v-if="!archived && !historyError && !loadingSession" class="question-composer" @submit.prevent="submitQuestion">
         <label for="architecture-question">{{ t('chat.question') }}</label>
         <textarea
           id="architecture-question"
@@ -219,41 +294,6 @@ function errorMessage(error: unknown, fallback: string): string {
         </div>
       </form>
 
-      <p v-if="submitError" class="error-banner" role="alert">{{ submitError }}</p>
-
-      <div v-if="submitting" class="answer-loading" role="status">
-        <span class="answer-loading__orb" aria-hidden="true"></span>
-        <div>
-          <strong>{{ t('chat.reviewingKnowledge') }}</strong>
-          <span>{{ t('chat.searchingScope', { count: selectedServiceIds.length }) }}</span>
-        </div>
-      </div>
-
-      <article v-else-if="answer" class="answer-panel" aria-labelledby="answer-heading">
-        <header class="answer-panel__header">
-          <div>
-            <p class="eyebrow">{{ t('chat.answer') }}</p>
-            <h2 id="answer-heading">{{ lastQuestion }}</h2>
-          </div>
-          <div class="answer-badges">
-            <span class="mode-badge">
-              {{ answer.mode === 'DIRECT' ? t('chat.directFact') : t('chat.groundedExplanation') }}
-            </span>
-            <span v-if="answer.status === 'INSUFFICIENT_DATA'" class="mode-badge mode-badge--warning">
-              {{ t('chat.insufficientDataBadge') }}
-            </span>
-          </div>
-        </header>
-        <p
-          class="answer-text"
-          :class="{ 'answer-text--refusal': answer.status === 'INSUFFICIENT_DATA' }"
-        >
-          {{ displayedAnswer }}
-        </p>
-
-        <EvidenceList :evidence="answer.evidence" />
-        <MermaidDiagram v-if="answer.diagram" :diagram="answer.diagram" />
-      </article>
     </div>
   </section>
 </template>

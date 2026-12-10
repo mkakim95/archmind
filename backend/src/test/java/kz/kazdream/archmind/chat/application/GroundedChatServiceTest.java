@@ -18,8 +18,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import kz.kazdream.archmind.chat.ChatProperties;
-import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore;
 import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore.StartedTurn;
+import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore;
 import kz.kazdream.archmind.chat.application.port.out.GroundedChatModelPort;
 import kz.kazdream.archmind.chat.domain.ChatAnswerStatus;
 import kz.kazdream.archmind.chat.domain.ChatResponseMode;
@@ -29,21 +29,21 @@ import kz.kazdream.archmind.diagram.domain.DiagramType;
 import kz.kazdream.archmind.diagram.domain.VerifiedDiagram;
 import kz.kazdream.archmind.linking.domain.PathAvailability;
 import kz.kazdream.archmind.linking.domain.ProjectionAvailability;
-import kz.kazdream.archmind.source.application.SourceLinkService;
-import kz.kazdream.archmind.source.domain.SourceProvider;
-import kz.kazdream.archmind.source.infrastructure.gitlab.GitLabSourceLinkBuilder;
 import kz.kazdream.archmind.retrieval.application.port.in.HybridRetrievalUseCase;
-import kz.kazdream.archmind.retrieval.domain.HybridRetrievalResponse;
 import kz.kazdream.archmind.retrieval.domain.ArchitecturePathStep;
 import kz.kazdream.archmind.retrieval.domain.GraphVertex;
+import kz.kazdream.archmind.retrieval.domain.HybridRetrievalResponse;
 import kz.kazdream.archmind.retrieval.domain.RetrievalEvidence;
 import kz.kazdream.archmind.retrieval.domain.RetrievalRequest;
 import kz.kazdream.archmind.retrieval.domain.RetrievalResult;
 import kz.kazdream.archmind.retrieval.domain.RetrievalResultType;
-import kz.kazdream.archmind.retrieval.domain.RetrievedRelation;
 import kz.kazdream.archmind.retrieval.domain.RetrievedPath;
+import kz.kazdream.archmind.retrieval.domain.RetrievedRelation;
 import kz.kazdream.archmind.servicecatalog.application.CatalogServiceReference;
 import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogLookup;
+import kz.kazdream.archmind.source.application.SourceLinkService;
+import kz.kazdream.archmind.source.domain.SourceProvider;
+import kz.kazdream.archmind.source.infrastructure.gitlab.GitLabSourceLinkBuilder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -73,8 +73,8 @@ class GroundedChatServiceTest {
         when(catalog.findService(ORDERS)).thenReturn(Optional.of(service(ORDERS, "orders", true)));
         when(catalog.findService(REPORTING)).thenReturn(Optional.of(service(REPORTING, "reporting", true)));
         when(history.start(nullable(UUID.class), any(), any(), any()))
-                .thenReturn(new StartedTurn(SESSION_ID, UUID.randomUUID()));
-        when(history.appendAssistant(any(), any(), any(), any(), nullable(kz.kazdream.archmind.linking.domain.ProjectionAvailability.class), nullable(kz.kazdream.archmind.linking.domain.PathAvailability.class), any(), any()))
+                .thenReturn(new StartedTurn(SESSION_ID, UUID.randomUUID(), List.of()));
+        when(history.appendAssistant(any(), any(), any(), any(), nullable(kz.kazdream.archmind.linking.domain.ProjectionAvailability.class), nullable(kz.kazdream.archmind.linking.domain.PathAvailability.class), any(), any(), any()))
                 .thenReturn(ASSISTANT_ID);
         when(diagrams.generate(any())).thenReturn(Optional.empty());
         chat = new GroundedChatServiceTestBuilder(
@@ -108,6 +108,33 @@ class GroundedChatServiceTest {
                             + "a".repeat(40) + "/src/OrdersConsumer.java#L10-14");
         });
         verify(model, never()).answer(any());
+    }
+
+    @Test
+    void usesThePreviousSubjectForSearchAndRequiresFreshCitationsOnFollowUp() {
+        var prior = new ConversationTurn("Which event is published?", "The event is resource.changed.");
+        when(history.start(eq(SESSION_ID), any(), any(), any()))
+                .thenReturn(new StartedTurn(SESSION_ID, UUID.randomUUID(), List.of(prior)));
+        var result = chunkResult(ORDERS, "resource.changed contains resourceId", "a");
+        when(retrieval.retrieve(any())).thenReturn(new HybridRetrievalResponse(
+                "fields", false, 100, List.of(result)));
+        String currentId = result.evidence().getFirst().evidenceId().toString();
+        when(model.answer(any())).thenReturn(new GroundedModelResponse(List.of(
+                new GroundedClaim("The field is `resourceId`.", List.of(currentId), null),
+                new GroundedClaim("Old unverified claim", List.of(UUID.randomUUID().toString()), null))));
+
+        var answer = chat.ask(new ChatCommand(SESSION_ID, "What fields does it have?", Set.of(ORDERS)));
+        var query = ArgumentCaptor.forClass(RetrievalRequest.class);
+        verify(retrieval).retrieve(query.capture());
+        assertThat(query.getValue().query()).isEqualTo("What fields does it have?");
+        assertThat(query.getValue().searchQuery()).contains("resource.changed");
+        var prompt = ArgumentCaptor.forClass(GroundedModelRequest.class);
+        verify(model).answer(prompt.capture());
+        assertThat(prompt.getValue().conversation()).containsExactly(prior);
+        assertThat(answer.passages()).singleElement().satisfies(passage -> {
+            assertThat(passage.text()).isEqualTo("The field is `resourceId`.");
+            assertThat(passage.evidenceIds()).containsExactly(UUID.fromString(currentId));
+        });
     }
 
     @Test
@@ -312,7 +339,7 @@ class GroundedChatServiceTest {
         assertThatThrownBy(() -> chat.ask(new ChatCommand(null, "Explain it", Set.of(ORDERS))))
                 .isInstanceOf(ChatProviderException.class);
 
-        verify(history, never()).appendAssistant(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(history, never()).appendAssistant(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test

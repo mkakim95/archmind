@@ -25,8 +25,7 @@ export const PATH_AVAILABILITY_MESSAGE_KEYS: Record<PathAvailability, MessageKey
 }
 
 /**
- * Every status the backend can report, checked against the Java enums themselves by
- * `availabilityContract.spec.ts` and against the copy above by `i18n.spec.ts`.
+ * Status sets used to check that each supported availability has localized copy.
  */
 export const AVAILABILITY_STATUS_SETS = {
   projection: PROJECTION_AVAILABILITIES,

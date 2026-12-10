@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import type { VerifiedDiagram } from '@/api/types'
 import EvidenceList from '@/components/EvidenceList.vue'
 import MermaidCanvas from '@/components/MermaidCanvas.vue'
@@ -11,6 +11,7 @@ const props = defineProps<{
   diagram: VerifiedDiagram
 }>()
 
+const headingId = useId()
 const { t } = useI18n()
 const selection = ref<DiagramSelection | null>(null)
 const ariaLabel = computed(() =>
@@ -22,9 +23,9 @@ const selectedEvidence = computed(() =>
 </script>
 
 <template>
-  <section class="diagram-panel" aria-labelledby="diagram-heading">
+  <section class="diagram-panel" :aria-labelledby="headingId">
     <div class="section-heading section-heading--compact">
-      <h3 id="diagram-heading">{{ t('diagram.title') }}</h3>
+      <h3 :id="headingId">{{ t('diagram.title') }}</h3>
       <span class="count-pill">{{ t('diagram.nodes', { count: diagram.nodes.length }) }}</span>
     </div>
     <p v-if="diagram.truncated" class="inline-notice">

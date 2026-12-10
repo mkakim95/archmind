@@ -1,7 +1,6 @@
 package kz.kazdream.archmind.chat.application;
 
 import java.time.Clock;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -14,13 +13,16 @@ import kz.kazdream.archmind.chat.ChatProperties;
 import kz.kazdream.archmind.chat.application.GroundedAnswerComposer.AnswerMaterial;
 import kz.kazdream.archmind.chat.application.GroundingContextAssembler.GroundingContext;
 import kz.kazdream.archmind.chat.application.port.in.GroundedChatUseCase;
-import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore;
 import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore.Citation;
+import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore;
 import kz.kazdream.archmind.chat.domain.ChatAnswer;
+import kz.kazdream.archmind.chat.domain.ChatAnswerDetails;
 import kz.kazdream.archmind.chat.domain.ChatAnswerStatus;
 import kz.kazdream.archmind.chat.domain.ChatEvidence;
 import kz.kazdream.archmind.chat.domain.ChatResponseMode;
 import kz.kazdream.archmind.chat.domain.ChatSessionHistory;
+import kz.kazdream.archmind.chat.domain.ChatSessionSummary;
+import kz.kazdream.archmind.chat.domain.CitedPassage;
 import kz.kazdream.archmind.diagram.application.DiagramCommand;
 import kz.kazdream.archmind.diagram.application.DiagramRequestException;
 import kz.kazdream.archmind.diagram.application.port.in.VerifiedDiagramUseCase;
@@ -84,7 +86,8 @@ public class GroundedChatService implements GroundedChatUseCase {
                 command.question(),
                 command.serviceIds(),
                 properties.retrievalLimit(),
-                properties.maxContextCharacters()));
+                properties.maxContextCharacters(),
+                searchContext(turn.conversation())));
         GroundingContext grounding = contextAssembler.assemble(
                 retrieved.results(), retrieved.paths(), command.serviceIds());
         List<RetrievalResult> allGrounded = grounding.results();
@@ -103,6 +106,7 @@ public class GroundedChatService implements GroundedChatUseCase {
                         : answerComposer.composeExplanation(
                                 command.question(),
                                 command.responseLocale(),
+                                turn.conversation(),
                                 allGrounded,
                                 groundingPaths,
                                 selectedServices);
@@ -110,18 +114,19 @@ public class GroundedChatService implements GroundedChatUseCase {
                 ? ChatAnswerStatus.INSUFFICIENT_DATA
                 : ChatAnswerStatus.ANSWERED;
         List<Citation> citations = citations(answer.evidence(), allGrounded);
+        VerifiedDiagram diagram = status == ChatAnswerStatus.ANSWERED
+                ? diagram(command, answer.relationIds())
+                : null;
         UUID assistantMessageId = history.appendAssistant(
-                turn.sessionId(),
+                turn,
                 answer.text(),
                 mode,
                 status,
                 retrieved.projectionAvailability(),
                 retrieved.pathAvailability(),
                 citations,
+                new ChatAnswerDetails(answer.passages(), diagram),
                 clock.instant());
-        VerifiedDiagram diagram = status == ChatAnswerStatus.ANSWERED
-                ? diagram(command, answer.relationIds())
-                : null;
         return new ChatAnswer(
                 turn.sessionId(),
                 assistantMessageId,
@@ -131,7 +136,22 @@ public class GroundedChatService implements GroundedChatUseCase {
                 answer.evidence().stream().map(this::view).toList(),
                 diagram,
                 retrieved.projectionAvailability(),
-                retrieved.pathAvailability());
+                retrieved.pathAvailability(),
+                answer.passages());
+    }
+
+    private static String searchContext(List<ConversationTurn> conversation) {
+        if (conversation.isEmpty()) return "";
+        ConversationTurn last = conversation.getLast();
+        return last.question() + (last.answer() == null ? "" : "\n" + last.answer());
+    }
+
+    @Override
+    public List<ChatSessionSummary> sessions(int offset, int limit) {
+        if (offset < 0 || limit < 1 || limit > 100) {
+            throw new ChatRequestException("INVALID_PAGE", "offset must be nonnegative and limit between 1 and 100");
+        }
+        return history.sessions(offset, limit);
     }
 
     @Override
@@ -160,16 +180,23 @@ public class GroundedChatService implements GroundedChatUseCase {
         if (results.isEmpty()) {
             return AnswerMaterial.insufficient();
         }
-        String text = results.stream()
-                .map(RetrievalResult::content)
-                .map(GroundedAnswerComposer::sentence)
-                .distinct()
-                .collect(Collectors.joining("\n"));
+        Map<String, Set<UUID>> support = new LinkedHashMap<>();
+        for (RetrievalResult result : results) {
+            String sentence = GroundedAnswerComposer.sentence(result.content());
+            if (!sentence.isBlank() && !result.evidence().isEmpty()) {
+                var ids = support.computeIfAbsent(sentence, ignored -> new LinkedHashSet<>());
+                result.evidence().forEach(source -> ids.add(source.evidenceId()));
+            }
+        }
+        List<CitedPassage> passages = support.entrySet().stream()
+                .map(entry -> new CitedPassage(entry.getKey(), List.copyOf(entry.getValue())))
+                .toList();
+        String text = GroundedAnswerComposer.join(passages);
         List<RetrievalEvidence> evidence = deduplicateEvidence(
                 results.stream().flatMap(result -> result.evidence().stream()).toList());
         return text.isBlank() || evidence.isEmpty()
                 ? AnswerMaterial.insufficient()
-                : new AnswerMaterial(text, evidence, relationIds(results));
+                : new AnswerMaterial(text, passages, evidence, relationIds(results));
     }
 
     private static Set<String> relationIds(List<RetrievalResult> results) {
@@ -246,9 +273,7 @@ public class GroundedChatService implements GroundedChatUseCase {
 
     private static List<RetrievalEvidence> deduplicateEvidence(List<RetrievalEvidence> evidence) {
         Map<UUID, RetrievalEvidence> unique = new LinkedHashMap<>();
-        evidence.stream()
-                .sorted(Comparator.comparingDouble(RetrievalEvidence::confidence).reversed())
-                .forEach(item -> unique.putIfAbsent(item.evidenceId(), item));
+        evidence.forEach(item -> unique.putIfAbsent(item.evidenceId(), item));
         return List.copyOf(unique.values());
     }
 

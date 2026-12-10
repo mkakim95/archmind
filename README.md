@@ -37,9 +37,6 @@ This repository implements implementation steps 0 through 11:
   editing, manual reindexing, live indexing status, verified architecture
   details, immutable evidence links, safe Mermaid rendering, and runtime LLM
   provider configuration.
-- a two-repository PostgreSQL/pgvector acceptance harness, branch-frontier and
-  restart/failure verification, real-browser packaged-UI smoke tests, a
-  zero-skip release gate, and the shared corporate GitLab deployment contract.
 
 ## Toolchain
 
@@ -81,99 +78,17 @@ frontend runtime.
 
 ## Build and test
 
-Requirements for the combined build:
-
-- Java 21;
-- a Docker-compatible daemon when running the PostgreSQL/pgvector integration
-  tests;
-- internet access on the first run to download the Maven and npm artifacts.
-
-Run the reproducible combined build from the repository root:
+Use Java 21 and the Maven wrapper. The first build downloads Maven and npm
+dependencies. From the repository root run:
 
 ```bash
 ./mvnw clean verify
 ```
 
-This command installs Node 24.18.0 and npm 11.18.0 locally, runs `npm ci`,
-type-checks and builds Vue, copies `frontend/dist` into the Spring Boot static
-resources, runs the Vue component/user-flow and Mermaid render tests, runs the
-Java tests, and creates `target/archmind.jar`.
-
-If Docker is unavailable, unit and mapping tests still run and the
-Testcontainers integration suite is reported as skipped. With Docker running,
-the suite provisions `pgvector/pgvector:0.8.5-pg18`, migrates an empty database,
-and verifies the extension, constraints, supported fact/relation types,
-uniqueness, source-aware retirement, text search, chat citations, and embedding
-lifecycle. Catalog integration tests additionally verify transactional
-registration, duplicate rejection, branch retirement/reactivation, activation,
-active-service lookup, and indexing status round trips. Indexing integration
-tests cover commit idempotency, stale-lease recovery, and atomic removal of
-obsolete facts, chunks, evidence, and embeddings. Diagram tests verify stable
-serialization, scope and evidence filtering, malicious selection rejection,
-configured graph limits, and parsing/SVG rendering with the pinned Mermaid
-version.
-
-Docker Desktop releases whose daemon cannot run the current Testcontainers
-Ryuk image can run the same suite with cleanup delegated to JUnit:
-
-```bash
-TESTCONTAINERS_RYUK_DISABLED=true ./mvnw clean verify
-```
-
-Inspect the executable to confirm that it contains the frontend:
-
-```bash
-jar tf target/archmind.jar | grep 'BOOT-INF/classes/static/'
-```
-
-### MVP release gate
-
-`./mvnw clean verify` is the normal development build. A run that skips
-Testcontainers because Docker is unavailable is not release evidence. The MVP
-gate requires Docker, rejects every skipped Java test, verifies the embedded
-Vue bundle and Flyway migrations, checks prohibited scope, and validates the
-corporate GitLab/Harbor deployment contract. Run the full gate only on the
-authorized corporate CI runner or internal host; image publication and
-deployment remain the responsibility of the included shared pipeline.
-To use Playwright's bundled Chromium:
-
-```bash
-cd frontend
-npm run test:e2e:install
-cd ..
-./scripts/verify-mvp-release.sh
-```
-
-Alternatively, use an already-installed Chrome browser:
-
-```bash
-PLAYWRIGHT_CHANNEL=chrome \
-./scripts/verify-mvp-release.sh
-```
-
-On Docker 20.10 daemons that cannot run the current Testcontainers Ryuk image,
-prefix either gate command with `TESTCONTAINERS_RYUK_DISABLED=true`.
-
-Without `ARCHMIND_BASE_URL`, the script verifies only the repository artifact
-and deployment contract. Set it to a deployed URL ending in `/archmind` to wait
-for both `/archmind/` and a live JSON array from
-`/archmind/api/services`, then run the real-browser smoke suite. The deployed
-image identity is taken from the corporate pipeline/registry receipt rather
-than inferred from an HTTP URL.
-
-The retained 2026-07-22 verification predates the V10/V11 architecture
-projection and is not release evidence for the current schema. Regenerate the
-receipt with `./scripts/verify-mvp-release.sh`; the gate must run every Java and
-Vue test without skips and migrate a fresh PostgreSQL 18/pgvector database
-through the current Flyway version. Playwright and live image smoke remain for
-the authorized runner when the required browser/runtime is available.
-
-The Docker-backed acceptance run writes job IDs, fixture commit SHAs, changed
-file reads, and database snapshots to
-`target/release-verification/mvp-acceptance-evidence.json`. See
-[the MVP verification contract](docs/mvp-verification.md) for the 14-item
-definition-of-done matrix, expected fixtures, failure scenarios, and production
-acceptance record.
+The build installs the pinned Node/npm toolchain, runs the Java and Vue unit
+tests, type-checks the frontend, and packages its assets in
+`target/archmind.jar`. Tests use mocks or in-memory collaborators and do not
+start the application, PostgreSQL, containers, or a browser.
 
 ### Independent frontend build
 
@@ -564,11 +479,23 @@ not allowed to masquerade as a complete repository index.
 | --- | --- |
 | `POST /api/chat` | Ask a question for one or more selected service IDs |
 | `POST /api/chat/messages` | Equivalent message-oriented ask endpoint |
+| `GET /api/chat/sessions?offset=0&limit=30` | List conversations by most recent activity (maximum page size 100) |
 | `GET /api/chat/sessions/{id}` | Read durable messages, selections, modes, and citations |
 | `POST /api/diagrams` | Generate a verified REST, Kafka, data, or combined projection |
 
 Exact supported relation questions are formatted directly from PostgreSQL.
-Explanatory questions pass only bounded retrieved context to the approved model.
+To continue a conversation, send its `sessionId` with the next question.
+The chat can reopen or share a conversation through `/#/chat/{sessionId}`.
+Opening a shared link requires the same application access as opening chat.
+Recent turns can help resolve a reference in a follow-up. The model sees up to
+three prior questions (500 characters each) and their answers (1,000 characters
+each), limited to turns within the currently selected services. New claims must
+cite evidence retrieved for the current question.
+
+New responses include `passages` with the supporting evidence IDs for each
+claim. The transcript uses these IDs for numbered Markdown footnotes and
+restores the answer and its verified diagram on reload. Legacy messages keep
+their original text and source list.
 The structured response is validated claim by claim: unknown evidence IDs,
 uncited claims, invented relations, and relation endpoint/type mismatches cannot
 reach rendered text. When no supported claim remains, the response is exactly
@@ -789,14 +716,6 @@ outside the publish transaction, and commit/generation are rechecked before
 replacement. A stale indexing completion cannot roll catalog metadata back or
 enqueue obsolete work.
 
-Migrations V10/V11 mark legacy indexes `REINDEX_REQUIRED`, because stored
-legacy facts do not contain the namespace and call-site attributes needed by
-the resolvers. Deploy with `ARCHMIND_RETRIEVAL_PATHS_ENABLED=false`, run one
-manual full reindex for every active service, wait for projection `READY`, and
-smoke-test direct HTTP facts, dependencies, RU/EN paths, citations, and Mermaid
-step IDs before enabling paths. Reconciliation without reindex is insufficient
-for this upgrade.
-
 ## Hybrid retrieval
 
 The in-process retrieval interface combines supported architecture relations,
@@ -926,11 +845,6 @@ reconstruction of the database after an entire migration history. At present,
 `ALTER TABLE` analysis contributes verified foreign-key relations but does not
 apply add/drop/rename/type changes to synthesize a later table definition.
 
-The attribute-provenance migration deliberately does not copy mutable legacy
-node attributes into evidence snapshots. Run a manual full reindex once after
-deploying that migration so existing repositories populate their
-evidence-scoped table definitions.
-
 `application.yml`, `application.yaml`, and `application.properties` contribute
 non-secret repository context for placeholders, `@Value`, and
 `@ConfigurationProperties`. Existing Kubernetes ConfigMaps and non-secret
@@ -941,20 +855,10 @@ and configuration-like files are not copied verbatim into searchable chunks.
 Safe context is persisted and reloaded for later incremental Java-only
 changes; ambiguous values are excluded rather than guessed.
 
-## Corporate deployment
+## Runtime
 
-Deployment follows the same contract as `clickhouse-migration-service`.
-`.gitlab-ci.yml` publishes
-`harbor.pulsar.kazdream.kz/antifraud/archmind`, identifies the application as
-`archmind`, supplies the standard heap and Maven variables, and includes
-`pulsar/devops/ci-cd/pipelines/pipeline-java.yml` from `main`.
-
-The shared pipeline supplies its Maven settings, builds the combined Spring
-Boot/Vue artifact with the corporate Maven 3.9 image, creates the runtime image
-from the corporate OpenJDK 21 base, publishes it to Harbor, and owns deployment.
-The image starts `/app.jar`, honors `JAVA_OPTS`, and exits on an out-of-memory
-error. Runtime credentials and database/provider endpoints are injected by the
-deployment environment; they are not committed in an env file.
+The container starts `/app.jar` and honors `JAVA_OPTS`. Supply credentials
+and provider endpoints through the runtime environment.
 
 ArchMind serves the UI and API below `/archmind`. Kubernetes-compatible health
 probes are available at `/archmind/actuator/health/liveness` and
@@ -965,7 +869,10 @@ deployment files remain intentionally absent.
 
 ## Knowledge storage decisions
 
-The versioned Flyway migration provisions:
+The Flyway baseline in `backend/src/main/resources/db/migration` targets an
+empty PostgreSQL database. V1 enables pgvector. Each subsequent table has
+one file containing its final columns, constraints, indexes, and comments.
+Views are created after their dependencies. The table migrations include:
 
 - services, repositories, branches, commits, indexed commits/files, and jobs;
 - generic architecture nodes and relations with constrained MVP types;
@@ -978,7 +885,7 @@ Replacing a file retires its evidence and chunks instead of destroying audit
 history. Supported views expose only facts with active evidence, so retiring one
 source does not hide a fact or relation that still has another source.
 
-The Step 7 migration adds a `vector(768)` column and partial HNSW cosine index,
+The `chunk_embedding` table includes a `vector(768)` column and partial HNSW cosine index,
 pins active rows to the approved model/version/distance contract, and adds
 leased work metadata for safe retry. PostgreSQL/pgvector remains the only text,
 vector, fact, relation, and evidence store.

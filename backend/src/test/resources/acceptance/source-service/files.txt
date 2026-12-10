@@ -1,4 +1,0 @@
-src/main/java/com/acme/source/ResourceController.java
-src/main/java/com/acme/source/ResourceEvents.java
-src/main/java/com/acme/source/ResourcePersistence.java
-src/main/resources/application.yml

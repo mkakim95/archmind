@@ -237,7 +237,38 @@ export interface AskChatRequest {
   responseLocale: string
 }
 
+export interface CitedPassage {
+  text: string
+  evidenceIds: string[]
+}
+
+export interface ChatSessionSummary {
+  sessionId: string
+  title: string | null
+  updatedAt: string
+}
+
+export interface ConversationMessage {
+  id: string
+  role: 'USER' | 'ASSISTANT' | 'SYSTEM'
+  content: string
+  mode?: ChatResponseMode | null
+  status?: ChatAnswerStatus | null
+  evidence: Evidence[]
+  selectedServiceIds: string[]
+  projectionAvailability?: ProjectionAvailability | null
+  pathAvailability?: PathAvailability | null
+  details?: { passages: CitedPassage[]; diagram: VerifiedDiagram | null } | null
+}
+
+export interface ChatSessionHistory extends ChatSessionSummary {
+  status: 'ACTIVE' | 'ARCHIVED'
+  selectedServiceIds: string[]
+  messages: ConversationMessage[]
+}
+
 export interface ChatAnswer {
+  passages?: CitedPassage[]
   sessionId: string
   messageId: string
   mode: ChatResponseMode

@@ -19,7 +19,7 @@ line range is a failure.
 | Deleted/renamed file | query for old path content | source | No old vector/text match; renamed file evidence has the new path/commit |
 | Dimension guard | persist a two-value vector | any | PostgreSQL rejects the write against `vector(768)` |
 
-The Testcontainers suite covers exact topic lookup, text and semantic ranking,
-single-service isolation, stale replacement cleanup, and the dimension guard.
-Provider failure unit tests cover bounded transient retry, permanent failure,
-and final job completion.
+The cases above describe expected retrieval behavior. Unit tests cover intent,
+ranking, scope, grounding, and provider failures with test doubles. PostgreSQL
+query plans, persisted vectors, and constraint enforcement are outside the
+unit suite.

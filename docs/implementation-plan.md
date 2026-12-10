@@ -1,5 +1,10 @@
 # ArchMind implementation plan
 
+> Historical implementation plan. For the current unit-only test policy,
+> build command, and database baseline, see the [README](../README.md).
+> The database, browser, and CI release checks proposed here are not part of
+> the current build.
+
 ## Repository assessment
 
 The target `/Users/merey610/IdeaProjects/7Gen` is a directory containing sibling

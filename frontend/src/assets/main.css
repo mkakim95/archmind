@@ -3601,3 +3601,23 @@ code {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Conversation transcript and session navigation */
+.chat-sessions { padding: .85rem 1rem; border-top: 1px solid var(--line); overflow-y: auto; max-height: 34vh; }
+.chat-sessions h2 { margin: 0 0 .6rem; font-size: .96rem; }
+.chat-sessions p { color: var(--text-muted); font-size: .85rem; }
+.chat-sessions a { display: block; padding: .45rem .35rem; color: var(--text); overflow-wrap: anywhere; }
+.chat-sessions a[aria-current="page"] { font-weight: 650; background: var(--panel-soft); }
+.chat-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; }
+.chat-transcript { display: grid; gap: .85rem; }
+.chat-transcript:not(:empty), .chat-workspace > .answer-loading { margin-bottom: 1.1rem; }
+.chat-question { justify-self: end; max-width: min(85%, 65ch); padding: .8rem 1.1rem; border-radius: var(--radius); background: var(--panel-soft); border: 1px solid var(--line); }
+.chat-question strong { font-size: .78rem; color: var(--text-muted); }
+.chat-question p { margin: .25rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-transcript .answer-panel { min-width: 0; }
+.chat-markdown { white-space: normal; overflow-wrap: anywhere; overflow-x: auto; }
+.chat-markdown p { margin: .35em 0; }
+.chat-markdown pre { overflow-x: auto; padding: .75rem; background: var(--panel-soft); }
+.chat-footnote { border: none; background: transparent; padding: 0 .1em; color: var(--blue); cursor: pointer; vertical-align: super; font-size: .75em; }
+.evidence-card:focus { outline: 2px solid var(--blue); scroll-margin: 6rem; }
+.manual-copy { display: grid; font-size: .85rem; }

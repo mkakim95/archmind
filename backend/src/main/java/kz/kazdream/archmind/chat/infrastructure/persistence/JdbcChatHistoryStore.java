@@ -11,12 +11,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import kz.kazdream.archmind.chat.application.ChatRequestException;
+import kz.kazdream.archmind.chat.application.ConversationTurn;
 import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore;
+import kz.kazdream.archmind.chat.domain.ChatAnswerDetails;
 import kz.kazdream.archmind.chat.domain.ChatAnswerStatus;
 import kz.kazdream.archmind.chat.domain.ChatEvidence;
 import kz.kazdream.archmind.chat.domain.ChatHistoryMessage;
 import kz.kazdream.archmind.chat.domain.ChatResponseMode;
 import kz.kazdream.archmind.chat.domain.ChatSessionHistory;
+import kz.kazdream.archmind.chat.domain.ChatSessionSummary;
 import kz.kazdream.archmind.linking.domain.PathAvailability;
 import kz.kazdream.archmind.linking.domain.ProjectionAvailability;
 import kz.kazdream.archmind.servicecatalog.application.port.out.ChatHistoryLifecyclePort;
@@ -25,14 +28,17 @@ import kz.kazdream.archmind.source.domain.SourceProvider;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 @Repository
 public class JdbcChatHistoryStore implements ChatHistoryStore, ChatHistoryLifecyclePort {
 
+    private final ObjectMapper json;
     private final JdbcClient jdbc;
     private final SourceLinkPort sourceLinks;
 
-    public JdbcChatHistoryStore(JdbcClient jdbc, SourceLinkPort sourceLinks) {
+    public JdbcChatHistoryStore(JdbcClient jdbc, SourceLinkPort sourceLinks, ObjectMapper json) {
+        this.json = json;
         this.jdbc = jdbc;
         this.sourceLinks = sourceLinks;
     }
@@ -116,6 +122,8 @@ public class JdbcChatHistoryStore implements ChatHistoryStore, ChatHistoryLifecy
                     .update();
         }
 
+        List<ConversationTurn> conversation = requestedSessionId == null
+                ? List.of() : recentTurns(sessionId, selected);
         UUID messageId = UUID.randomUUID();
         long sequence = nextSequence(sessionId);
         jdbc.sql("""
@@ -144,20 +152,56 @@ public class JdbcChatHistoryStore implements ChatHistoryStore, ChatHistoryLifecy
                     .update();
         }
         touch(sessionId, at);
-        return new StartedTurn(sessionId, messageId);
+        return new StartedTurn(sessionId, messageId, conversation);
+    }
+
+    // Capture context under the session row lock, before inserting the new question.
+    // Only include turns whose entire original scope is still selected.
+    private List<ConversationTurn> recentTurns(UUID sessionId, List<UUID> selected) {
+        return jdbc.sql("""
+                        SELECT left(q.content, 500) AS question, left(a.content, 1000) AS answer
+                        FROM chat_message q
+                        LEFT JOIN chat_message a ON a.reply_to = q.id AND a.delivery_status = 'ANSWERED'
+                        WHERE q.session_id = :sessionId AND q.role = 'USER'
+                          AND EXISTS (SELECT 1 FROM chat_message_service s WHERE s.message_id = q.id)
+                          AND NOT EXISTS (
+                              SELECT 1 FROM chat_message_service s WHERE s.message_id = q.id
+                              AND s.service_id NOT IN (:selected))
+                        ORDER BY q.sequence_no DESC
+                        LIMIT 3
+                        """)
+                .param("sessionId", sessionId)
+                .param("selected", selected)
+                .query((rs, row) -> new ConversationTurn(rs.getString("question"), rs.getString("answer")))
+                .list().reversed();
+    }
+
+    @Override
+    public List<ChatSessionSummary> sessions(int offset, int limit) {
+        return jdbc.sql("""
+                        SELECT id, title, updated_at FROM chat_session
+                        ORDER BY updated_at DESC, id LIMIT :limit OFFSET :offset
+                        """)
+                .param("offset", offset)
+                .param("limit", limit)
+                .query((rs, row) -> new ChatSessionSummary(rs.getObject("id", UUID.class),
+                        rs.getString("title"), rs.getTimestamp("updated_at").toInstant()))
+                .list();
     }
 
     @Override
     @Transactional
     public UUID appendAssistant(
-            UUID sessionId,
+            StartedTurn turn,
             String content,
             ChatResponseMode mode,
             ChatAnswerStatus status,
             ProjectionAvailability projectionAvailability,
             PathAvailability pathAvailability,
             List<Citation> citations,
+            ChatAnswerDetails details,
             Instant at) {
+        UUID sessionId = turn.sessionId();
         jdbc.sql("SELECT id FROM chat_session WHERE id = :id FOR UPDATE")
                 .param("id", sessionId)
                 .query(UUID.class)
@@ -168,17 +212,19 @@ public class JdbcChatHistoryStore implements ChatHistoryStore, ChatHistoryLifecy
                         INSERT INTO chat_message (
                             id, session_id, sequence_no, role, content,
                             response_mode, delivery_status, projection_availability,
-                            path_availability, created_at
+                            path_availability, created_at, reply_to, answer_details
                         ) VALUES (
                             :id, :sessionId, :sequence, 'ASSISTANT', :content,
                             :mode, :deliveryStatus, :projectionAvailability,
-                            :pathAvailability, :at
+                            :pathAvailability, :at, :replyTo, CAST(:details AS jsonb)
                         )
                         """)
                 .param("id", messageId)
                 .param("sessionId", sessionId)
                 .param("sequence", nextSequence(sessionId))
                 .param("content", content)
+                .param("replyTo", turn.userMessageId())
+                .param("details", json.writeValueAsString(details))
                 .param("mode", mode.name())
                 .param("deliveryStatus", status.name())
                 .param(
@@ -244,7 +290,7 @@ public class JdbcChatHistoryStore implements ChatHistoryStore, ChatHistoryLifecy
         List<MessageRow> rows = jdbc.sql("""
                         SELECT id, sequence_no, role, content, response_mode,
                                delivery_status, projection_availability,
-                               path_availability, created_at
+                               path_availability, created_at, answer_details
                         FROM chat_message
                         WHERE session_id = :sessionId
                         ORDER BY sequence_no
@@ -259,6 +305,7 @@ public class JdbcChatHistoryStore implements ChatHistoryStore, ChatHistoryLifecy
                         rs.getString("delivery_status"),
                         rs.getString("projection_availability"),
                         rs.getString("path_availability"),
+                        rs.getString("answer_details"),
                         rs.getTimestamp("created_at").toInstant()))
                 .list();
         List<ChatHistoryMessage> messages = rows.stream()
@@ -277,7 +324,8 @@ public class JdbcChatHistoryStore implements ChatHistoryStore, ChatHistoryLifecy
                         row.pathAvailability() == null
                                 ? null
                                 : PathAvailability.valueOf(row.pathAvailability()),
-                        row.createdAt()))
+                        row.createdAt(),
+                        row.details() == null ? null : json.readValue(row.details(), ChatAnswerDetails.class)))
                 .toList();
         return new ChatSessionHistory(
                 session.id(), session.title(), session.status(), sessionServices, messages,
@@ -391,5 +439,6 @@ public class JdbcChatHistoryStore implements ChatHistoryStore, ChatHistoryLifecy
             String deliveryStatus,
             String projectionAvailability,
             String pathAvailability,
+            String details,
             Instant createdAt) {}
 }

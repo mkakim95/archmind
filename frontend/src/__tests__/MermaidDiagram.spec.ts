@@ -17,11 +17,7 @@ const READS = 'relation:30000000-0000-0000-0000-000000000001'
 const WRITES = 'relation:30000000-0000-0000-0000-000000000002'
 const TABLE_LINK = 'link:30000000-0000-0000-0000-000000000001'
 
-/**
- * The structure Mermaid actually produces for this project's diagram source. The real thing is
- * checked against Mermaid itself in `tests/verified-diagrams.test.mjs`; standing in for it here
- * keeps the interaction test fast and free of layout measurement.
- */
+// Stub the diagram renderer to exercise selection without browser layout.
 const RENDERED_SVG = `<svg xmlns="http://www.w3.org/2000/svg" id="archmind" viewBox="0 0 400 200">
   <g class="root">
     <g class="clusters">

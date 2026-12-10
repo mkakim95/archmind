@@ -11,6 +11,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import kz.kazdream.archmind.chat.application.GroundedAnswerValidator.ValidationResult;
 import kz.kazdream.archmind.chat.application.port.out.GroundedChatModelPort;
+import kz.kazdream.archmind.chat.domain.CitedPassage;
 import kz.kazdream.archmind.retrieval.domain.RetrievalEvidence;
 import kz.kazdream.archmind.retrieval.domain.RetrievalResult;
 import org.springframework.beans.factory.ObjectProvider;
@@ -38,6 +39,7 @@ public final class GroundedAnswerComposer {
     AnswerMaterial composeExplanation(
             String question,
             String responseLocale,
+            List<ConversationTurn> conversation,
             List<RetrievalResult> results,
             List<GroundingPath> paths,
             Map<UUID, String> selectedServices) {
@@ -78,7 +80,7 @@ public final class GroundedAnswerComposer {
                     result.relation());
         }).toList();
         GroundedModelResponse generated =
-                model.answer(new GroundedModelRequest(question, responseLocale, context, paths));
+                model.answer(new GroundedModelRequest(question, responseLocale, context, paths, conversation));
         ValidationResult validated = validator.validate(generated, context, evidence);
         if (!paths.isEmpty()) {
             validated = retainCompleteOrderedPaths(validated, paths, evidence);
@@ -86,14 +88,15 @@ public final class GroundedAnswerComposer {
         if (validated.claims().isEmpty() || validated.evidence().isEmpty()) {
             return AnswerMaterial.insufficient();
         }
-        String text = validated.claims().stream()
-                .map(GroundedClaim::text)
-                .map(GroundedAnswerComposer::sentence)
-                .collect(Collectors.joining("\n"));
+        List<CitedPassage> passages = validated.claims().stream()
+                .map(claim -> new CitedPassage(claim.text(),
+                        claim.evidenceIds().stream().map(UUID::fromString).toList()))
+                .toList();
+        String text = join(passages);
         return text.isBlank()
                 ? AnswerMaterial.insufficient()
                 : new AnswerMaterial(
-                        text,
+                        text, passages,
                         validated.evidence(),
                         validated.claims().stream()
                                 .map(GroundedClaim::relation)
@@ -132,6 +135,10 @@ public final class GroundedAnswerComposer {
         return new ValidationResult(accepted, List.copyOf(cited.values()));
     }
 
+    static String join(List<CitedPassage> passages) {
+        return passages.stream().map(CitedPassage::text).collect(Collectors.joining("\n"));
+    }
+
     static String sentence(String text) {
         String value = text == null ? "" : text.strip();
         if (value.isBlank() || value.matches("(?s).*[.!?]$")) {
@@ -142,16 +149,18 @@ public final class GroundedAnswerComposer {
 
     record AnswerMaterial(
             String text,
+            List<CitedPassage> passages,
             List<RetrievalEvidence> evidence,
             Set<String> relationIds) {
 
         AnswerMaterial {
+            passages = List.copyOf(passages);
             evidence = List.copyOf(evidence);
             relationIds = Set.copyOf(relationIds);
         }
 
         static AnswerMaterial insufficient() {
-            return new AnswerMaterial(INSUFFICIENT_DATA, List.of(), Set.of());
+            return new AnswerMaterial(INSUFFICIENT_DATA, List.of(), List.of(), Set.of());
         }
     }
 }

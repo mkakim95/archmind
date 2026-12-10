@@ -5,10 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.List;
 import kz.kazdream.archmind.indexing.infrastructure.IndexingProperties;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
-import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.util.unit.DataSize;
 
 class IndexingFileFilterTest {
@@ -63,39 +59,4 @@ class IndexingFileFilterTest {
         assertThat(filter.acceptsSize("x".repeat(1_000_000))).isTrue();
         assertThat(filter.accepts("web/dist/app.js")).isFalse();
     }
-
-    @Test
-    void bindsTheShippedDefaultsFromConfigurationRatherThanFromCode() {
-        new ApplicationContextRunner()
-                .withInitializer(new ConfigDataApplicationContextInitializer())
-                .withUserConfiguration(IndexingPropertiesConfiguration.class)
-                .run(context -> {
-                    IndexingProperties.Exclusions exclusions =
-                            context.getBean(IndexingProperties.class).exclusions();
-                    IndexingFileFilter filter = IndexingFileFilter.from(exclusions);
-
-                    // The comma-separated defaults reach the filter as separate rules.
-                    assertThat(exclusions.pathPatterns()).contains("**/node_modules/**");
-                    assertThat(exclusions.extensions()).contains(".svg");
-                    assertThat(filter.accepts("web/node_modules/left-pad/index.js")).isFalse();
-                    assertThat(filter.accepts("web/package-lock.json")).isFalse();
-                    assertThat(filter.accepts("web/dist/app.bundle.js")).isFalse();
-                    assertThat(filter.accepts("target/classes/App.class")).isFalse();
-                    assertThat(filter.accepts("docs/architecture.svg")).isFalse();
-                    assertThat(filter.accepts("src/main/java/App.java")).isTrue();
-                    assertThat(filter.accepts("src/main/resources/schema.sql")).isTrue();
-                    assertThat(filter.accepts("build.gradle")).isTrue();
-                    assertThat(filter.accepts("pom.xml")).isTrue();
-
-                    // A repository that fails wholesale still aborts; one bad file does not.
-                    IndexingProperties.FileFailureTolerance tolerance =
-                            context.getBean(IndexingProperties.class).fileFailureTolerance();
-                    assertThat(tolerance.exceeded(1, 400)).isFalse();
-                    assertThat(tolerance.exceeded(80, 400)).isTrue();
-                });
-    }
-
-    @Configuration(proxyBeanMethods = false)
-    @EnableConfigurationProperties(IndexingProperties.class)
-    static class IndexingPropertiesConfiguration {}
 }

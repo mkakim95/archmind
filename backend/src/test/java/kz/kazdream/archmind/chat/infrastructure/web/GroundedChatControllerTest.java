@@ -31,9 +31,9 @@ import kz.kazdream.archmind.web.ApiExceptionHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
 class GroundedChatControllerTest {
 
@@ -63,6 +63,13 @@ class GroundedChatControllerTest {
                 .setControllerAdvice(new ChatApiExceptionHandler(), new ApiExceptionHandler())
                 .setValidator(validator)
                 .build();
+    }
+
+    @Test
+    void listsPastSessionsWithoutSubmittingAQuestion() throws Exception {
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/chat/sessions"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
     }
 
     @Test

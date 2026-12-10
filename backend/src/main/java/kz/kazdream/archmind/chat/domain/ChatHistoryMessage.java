@@ -18,7 +18,8 @@ public record ChatHistoryMessage(
         List<ChatEvidence> evidence,
         ProjectionAvailability projectionAvailability,
         PathAvailability pathAvailability,
-        Instant createdAt) {
+        Instant createdAt,
+        ChatAnswerDetails details) {
 
     public ChatHistoryMessage {
         selectedServiceIds = Set.copyOf(selectedServiceIds);
@@ -35,6 +36,6 @@ public record ChatHistoryMessage(
             Set<UUID> selectedServiceIds,
             List<ChatEvidence> evidence,
             Instant createdAt) {
-        this(id, sequence, role, content, mode, status, selectedServiceIds, evidence, null, null, createdAt);
+        this(id, sequence, role, content, mode, status, selectedServiceIds, evidence, null, null, createdAt, null);
     }
 }

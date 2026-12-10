@@ -10,13 +10,6 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
-  // Contract tests read backend sources to check what this interface believes about them.
-  // Tests only: the dev server is configured in vite.config.ts and stays inside the frontend.
-  server: {
-    fs: {
-      allow: [fileURLToPath(new URL('..', import.meta.url))],
-    },
-  },
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/__tests__/setup.ts'],

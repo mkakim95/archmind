@@ -3,15 +3,11 @@ package kz.kazdream.archmind.settings.infrastructure.provider;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
-import java.io.IOException;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CopyOnWriteArrayList;
 import kz.kazdream.archmind.settings.application.ResolvedLlmSettings;
 import kz.kazdream.archmind.settings.application.port.out.LlmApiProtocol;
 import kz.kazdream.archmind.settings.application.port.out.LlmProviderDefinition;
@@ -21,39 +17,56 @@ import kz.kazdream.archmind.settings.domain.LlmProviderCapability;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.mock.http.client.MockClientHttpResponse;
+import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
 
 class LlmProviderAdaptersTest {
 
-    private HttpServer server;
-    private String baseUrl;
-    private final List<CapturedRequest> requests = new CopyOnWriteArrayList<>();
+    private final String baseUrl = "https://provider.invalid";
+    private final Map<String, String> responses = new HashMap<>();
+    private final List<CapturedRequest> requests = new ArrayList<>();
+    private MockedStatic<ProviderHttpSupport> transport;
 
     @BeforeEach
-    void startServer() throws IOException {
-        server = HttpServer.create(
-                new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-        baseUrl = "http://localhost:" + server.getAddress().getPort();
-        server.start();
+    void useInMemoryTransport() {
+        transport = Mockito.mockStatic(ProviderHttpSupport.class, invocation -> {
+            if (!invocation.getMethod().getName().equals("builder")) return invocation.callRealMethod();
+            ResolvedLlmSettings settings = invocation.getArgument(0);
+            return RestClient.builder().baseUrl(settings.text("baseUrl"))
+                    .requestInterceptor((request, body, execution) -> {
+                        String path = request.getURI().getPath();
+                        var headers = request.getHeaders();
+                        requests.add(new CapturedRequest(path, new String(body, StandardCharsets.UTF_8),
+                                headers.getFirst("Authorization"), headers.getFirst("OpenAI-Organization"),
+                                headers.getFirst("x-api-key"), headers.getFirst("api-key"),
+                                headers.getFirst("anthropic-version")));
+                        assertThat(responses).containsKey(path);
+                        var reply = new MockClientHttpResponse(
+                                responses.get(path).getBytes(StandardCharsets.UTF_8), HttpStatus.OK);
+                        reply.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+                        return reply;
+                    });
+        });
     }
 
     @AfterEach
-    void stopServer() {
-        server.stop(0);
+    void releaseTransport() {
+        transport.close();
     }
 
     @Test
     void openAiAdapterSendsBearerAuthSchemaAndDiscoversModels() {
-        server.createContext("/v1/chat/completions", exchange -> respond(
-                exchange,
-                """
+        responses.put("/v1/chat/completions", """
                 {"choices":[{"message":{"content":"{\\"claims\\":[]}"}}]}
-                """));
-        server.createContext("/v1/models", exchange -> respond(
-                exchange,
-                """
+                """);
+        responses.put("/v1/models", """
                 {"data":[{"id":"model-b"},{"id":"model-a"}]}
-                """));
+                """);
         ResolvedLlmSettings settings = settings(
                 LlmApiProtocol.OPENAI_CHAT_COMPLETIONS,
                 "openai",
@@ -86,11 +99,9 @@ class LlmProviderAdaptersTest {
 
     @Test
     void profileParametersTranslateSelectedSettingsIntoProviderBodyMembers() {
-        server.createContext("/chat/completions", exchange -> respond(
-                exchange,
-                """
+        responses.put("/chat/completions", """
                 {"choices":[{"message":{"content":"{\\"claims\\":[]}"}}]}
-                """));
+                """);
         OpenAiCompatibleProviderAdapter adapter = new OpenAiCompatibleProviderAdapter(
                 new ObjectMapper(),
                 OpenAiCompatibleProviderProfileRegistry.builtIn());
@@ -111,11 +122,9 @@ class LlmProviderAdaptersTest {
 
     @Test
     void anthropicAdapterUsesNativeHeadersAndMessageShape() {
-        server.createContext("/v1/messages", exchange -> respond(
-                exchange,
-                """
+        responses.put("/v1/messages", """
                 {"content":[{"type":"text","text":"{\\"claims\\":[]}"}]}
-                """));
+                """);
         ResolvedLlmSettings settings = settings(
                 LlmApiProtocol.ANTHROPIC_MESSAGES,
                 "anthropic",
@@ -143,13 +152,9 @@ class LlmProviderAdaptersTest {
 
     @Test
     void azureReasoningProfileUsesCompletionTokenLimitWithoutSamplingParameters() {
-        server.createContext(
-                "/openai/deployments/reasoning/chat/completions",
-                exchange -> respond(
-                        exchange,
-                        """
+        responses.put("/openai/deployments/reasoning/chat/completions", """
                         {"choices":[{"message":{"content":"{\\"claims\\":[]}"}}]}
-                        """));
+                        """);
         ResolvedLlmSettings settings = settings(
                 LlmApiProtocol.AZURE_OPENAI_CHAT_COMPLETIONS,
                 "azure-openai",
@@ -177,16 +182,12 @@ class LlmProviderAdaptersTest {
 
     @Test
     void ollamaAdapterUsesNativeSchemaAndInstalledModelDiscovery() {
-        server.createContext("/api/chat", exchange -> respond(
-                exchange,
-                """
+        responses.put("/api/chat", """
                 {"message":{"role":"assistant","content":"{\\"claims\\":[]}"},"done":true}
-                """));
-        server.createContext("/api/tags", exchange -> respond(
-                exchange,
-                """
+                """);
+        responses.put("/api/tags", """
                 {"models":[{"name":"qwen:latest"},{"name":"gemma3"}]}
-                """));
+                """);
         ResolvedLlmSettings settings = settings(
                 LlmApiProtocol.OLLAMA_CHAT,
                 "ollama",
@@ -216,7 +217,7 @@ class LlmProviderAdaptersTest {
 
     @Test
     void malformedSuccessfulJsonIsClassifiedAsASanitizedProviderFailure() {
-        server.createContext("/v1/chat/completions", exchange -> respond(exchange, "not-json"));
+        responses.put("/v1/chat/completions", "not-json");
         ResolvedLlmSettings settings = settings(
                 LlmApiProtocol.OPENAI_CHAT_COMPLETIONS,
                 "openai",
@@ -279,23 +280,6 @@ class LlmProviderAdaptersTest {
                 {"type":"object","properties":{"claims":{"type":"array"}},"required":["claims"]}
                 """,
                 512);
-    }
-
-    private void respond(HttpExchange exchange, String response) throws IOException {
-        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        requests.add(new CapturedRequest(
-                exchange.getRequestURI().getPath(),
-                body,
-                exchange.getRequestHeaders().getFirst("Authorization"),
-                exchange.getRequestHeaders().getFirst("OpenAI-Organization"),
-                exchange.getRequestHeaders().getFirst("x-api-key"),
-                exchange.getRequestHeaders().getFirst("api-key"),
-                exchange.getRequestHeaders().getFirst("anthropic-version")));
-        byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "application/json");
-        exchange.sendResponseHeaders(200, bytes.length);
-        exchange.getResponseBody().write(bytes);
-        exchange.close();
     }
 
     private record CapturedRequest(

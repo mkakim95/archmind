@@ -8,7 +8,17 @@ public record RetrievalRequest(
         String query,
         Set<UUID> serviceIds,
         int limit,
-        int maxContextCharacters) {
+        int maxContextCharacters,
+        String conversationContext) {
+
+    public RetrievalRequest(String query, Set<UUID> serviceIds, int limit, int maxContextCharacters) {
+        this(query, serviceIds, limit, maxContextCharacters, "");
+    }
+
+    public String searchQuery() {
+        return conversationContext == null || conversationContext.isBlank()
+                ? query : query + "\n" + conversationContext;
+    }
 
     public RetrievalRequest {
         if (query == null || query.isBlank()) {

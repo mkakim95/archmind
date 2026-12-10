@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import mermaid from 'mermaid'
 import type { DiagramEdge, DiagramLink, DiagramNode } from '@/api/types'
 import { useI18n } from '@/i18n'
@@ -41,7 +41,7 @@ const host = ref<HTMLElement | null>(null)
 const rendering = ref(false)
 const renderError = ref('')
 let renderVersion = 0
-let diagramSequence = 0
+const diagramId = useId()
 
 /** Drawn elements by the stable id of the fact each one stands for. */
 let drawnNodes = new Map<string, Element>()
@@ -98,7 +98,7 @@ async function renderDiagram() {
   try {
     if (!props.source.trim()) throw new Error('Empty diagram source')
     await mermaid.parse(props.source, { suppressErrors: false })
-    const id = `archmind-verified-diagram-${++diagramSequence}`
+    const id = `archmind-verified-diagram-${diagramId}-${currentVersion}`
     const { svg } = await mermaid.render(id, props.source)
     if (currentVersion !== renderVersion || !host.value) return
     const safeSvg = verifiedSvg(svg)

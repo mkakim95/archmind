@@ -6,6 +6,7 @@ import { confidenceLabel, isSafeHttpUrl, lineRange, shortSha } from '@/lib/forma
 
 defineProps<{
   evidence: Evidence[]
+  anchorPrefix?: string
 }>()
 
 const { t } = useI18n()
@@ -21,9 +22,10 @@ const headingId = useId()
     </div>
 
     <ol class="evidence-list">
-      <li v-for="item in evidence" :key="item.id" class="evidence-card">
+      <li v-for="(item, index) in evidence" :key="item.id"
+          :id="anchorPrefix && anchorPrefix + '-' + item.id" :tabindex="anchorPrefix ? -1 : undefined" class="evidence-card">
         <div class="evidence-card__topline">
-          <span class="repository-context">{{ item.repository }}</span>
+          <span class="repository-context"><template v-if="anchorPrefix">[{{ index + 1 }}] </template>{{ item.repository }}</span>
           <span>{{ confidenceLabel(item.confidence) }}</span>
         </div>
         <code class="evidence-path">{{ item.filePath }}</code>

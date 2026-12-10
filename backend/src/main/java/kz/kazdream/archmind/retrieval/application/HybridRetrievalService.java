@@ -7,28 +7,28 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import kz.kazdream.archmind.linking.domain.PathAvailability;
 import kz.kazdream.archmind.linking.domain.ProjectionAvailability;
 import kz.kazdream.archmind.linking.domain.ProjectionReadResult;
 import kz.kazdream.archmind.llm.EmbeddingProperties;
 import kz.kazdream.archmind.llm.application.port.out.EmbeddingModelException;
 import kz.kazdream.archmind.llm.application.port.out.EmbeddingModelPort;
 import kz.kazdream.archmind.retrieval.application.port.in.HybridRetrievalUseCase;
-import kz.kazdream.archmind.retrieval.application.port.out.RetrievalQueryPort;
 import kz.kazdream.archmind.retrieval.application.port.out.ArchitecturePathQueryPort;
 import kz.kazdream.archmind.retrieval.application.port.out.ProjectionFactQueryPort;
 import kz.kazdream.archmind.retrieval.application.port.out.RetrievalQueryPort.RetrievalCandidate;
+import kz.kazdream.archmind.retrieval.application.port.out.RetrievalQueryPort;
 import kz.kazdream.archmind.retrieval.domain.HybridRetrievalResponse;
+import kz.kazdream.archmind.retrieval.domain.PathRetrievalRequest;
+import kz.kazdream.archmind.retrieval.domain.PathRetrievalResponse;
 import kz.kazdream.archmind.retrieval.domain.RetrievalEvidence;
 import kz.kazdream.archmind.retrieval.domain.RetrievalRequest;
 import kz.kazdream.archmind.retrieval.domain.RetrievalResult;
 import kz.kazdream.archmind.retrieval.domain.RetrievalResultType;
-import kz.kazdream.archmind.retrieval.domain.PathRetrievalRequest;
-import kz.kazdream.archmind.retrieval.domain.PathRetrievalResponse;
 import kz.kazdream.archmind.retrieval.domain.RetrievedPath;
-import kz.kazdream.archmind.linking.domain.PathAvailability;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -84,12 +84,12 @@ public class HybridRetrievalService implements HybridRetrievalUseCase {
 
         int candidateLimit = Math.min(100, Math.max(request.limit() * 3, 20));
         List<RetrievalCandidate> candidates = new ArrayList<>();
-        candidates.addAll(queries.findRelations(request.query(), request.serviceIds(), candidateLimit));
-        candidates.addAll(queries.findNodes(request.query(), request.serviceIds(), candidateLimit));
-        candidates.addAll(queries.searchText(request.query(), request.serviceIds(), candidateLimit));
+        candidates.addAll(queries.findRelations(request.searchQuery(), request.serviceIds(), candidateLimit));
+        candidates.addAll(queries.findNodes(request.searchQuery(), request.serviceIds(), candidateLimit));
+        candidates.addAll(queries.searchText(request.searchQuery(), request.serviceIds(), candidateLimit));
         if (embeddingProperties.enabled()) {
             try {
-                List<float[]> vectors = embeddingModel.embed(List.of(request.query()));
+                List<float[]> vectors = embeddingModel.embed(List.of(request.searchQuery()));
                 candidates.addAll(queries.searchSemantic(
                         vectors.getFirst(), request.serviceIds(), candidateLimit));
             } catch (EmbeddingModelException exception) {

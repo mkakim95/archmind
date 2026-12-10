@@ -6,17 +6,18 @@ public record GroundedModelRequest(
         String question,
         String responseLocale,
         List<GroundingItem> context,
-        List<GroundingPath> paths) {
+        List<GroundingPath> paths,
+        List<ConversationTurn> conversation) {
 
     public GroundedModelRequest(String question, List<GroundingItem> context) {
-        this(question, "und", context, List.of());
+        this(question, "und", context, List.of(), List.of());
     }
 
     public GroundedModelRequest(
             String question,
             String responseLocale,
             List<GroundingItem> context) {
-        this(question, responseLocale, context, List.of());
+        this(question, responseLocale, context, List.of(), List.of());
     }
 
     public GroundedModelRequest {
@@ -24,6 +25,7 @@ public record GroundedModelRequest(
                 ? "und"
                 : responseLocale.strip();
         context = List.copyOf(context);
+        conversation = List.copyOf(conversation);
         paths = paths == null ? List.of() : List.copyOf(paths);
     }
 }
