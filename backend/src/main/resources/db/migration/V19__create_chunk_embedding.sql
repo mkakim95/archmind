@@ -2,9 +2,6 @@ CREATE TABLE chunk_embedding (
     id UUID PRIMARY KEY,
     chunk_id UUID NOT NULL,
     model_identifier VARCHAR(300) NOT NULL,
-    model_version VARCHAR(80) NOT NULL DEFAULT '1.5.0',
-    dimensions INTEGER NOT NULL DEFAULT 768,
-    distance_metric VARCHAR(24) NOT NULL DEFAULT 'COSINE',
     status VARCHAR(24) NOT NULL DEFAULT 'PENDING',
     source_content_hash VARCHAR(64) NOT NULL,
     attempt_count INTEGER NOT NULL DEFAULT 0,
@@ -33,20 +30,6 @@ CREATE TABLE chunk_embedding (
         CHECK (source_content_hash ~ '^[0-9a-f]{64}$'),
     CONSTRAINT ck_chunk_embedding_attempt_count
         CHECK (attempt_count >= 0),
-    CONSTRAINT ck_chunk_embedding_model_contract
-        CHECK (
-            status = 'DELETED'
-            OR (
-                model_identifier = 'nomic-embed-text:v1.5'
-                AND model_version = '1.5.0'
-                AND dimensions = 768
-                AND distance_metric = 'COSINE'
-            )
-        ),
-    CONSTRAINT ck_chunk_embedding_dimensions
-        CHECK (dimensions = 768),
-    CONSTRAINT ck_chunk_embedding_distance_metric
-        CHECK (distance_metric = 'COSINE'),
     CONSTRAINT ck_chunk_embedding_claim
         CHECK (
             (claim_token IS NULL AND claim_at IS NULL)
@@ -93,6 +76,10 @@ CREATE TABLE chunk_embedding (
             )
         )
 );
+
+COMMENT ON COLUMN chunk_embedding.embedding IS
+    'The column type fixes the vector dimensions and the HNSW operator class fixes the cosine metric; '
+    'model_identifier names the model that produced the vector, and readers filter by it.';
 
 CREATE INDEX idx_chunk_embedding_pending
     ON chunk_embedding (available_at, updated_at)

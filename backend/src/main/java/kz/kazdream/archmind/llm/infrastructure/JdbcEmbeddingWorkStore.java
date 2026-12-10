@@ -62,9 +62,6 @@ public class JdbcEmbeddingWorkStore implements EmbeddingWorkStore {
                                COALESCE(chunk.content, chunk.searchable_text) AS content,
                                chunk.content_hash,
                                embedding.model_identifier,
-                               embedding.model_version,
-                               embedding.dimensions,
-                               embedding.distance_metric,
                                embedding.attempt_count
                         FROM claimed
                         JOIN chunk_embedding embedding ON embedding.id = claimed.id
@@ -86,9 +83,6 @@ public class JdbcEmbeddingWorkStore implements EmbeddingWorkStore {
                         rs.getString("content"),
                         rs.getString("content_hash"),
                         rs.getString("model_identifier"),
-                        rs.getString("model_version"),
-                        rs.getInt("dimensions"),
-                        rs.getString("distance_metric"),
                         rs.getInt("attempt_count")))
                 .list();
     }

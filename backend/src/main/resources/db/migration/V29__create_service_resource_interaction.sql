@@ -35,8 +35,11 @@ CREATE TABLE service_resource_interaction (
     CONSTRAINT ck_service_resource_interaction_attributes CHECK (jsonb_typeof(attributes) = 'object')
 );
 
-CREATE INDEX idx_service_resource_interaction_service_generation
-    ON service_resource_interaction (service_id, generation, status, confidence);
+CREATE INDEX idx_service_resource_interaction_service_status
+    ON service_resource_interaction (service_id, status);
+
+CREATE INDEX idx_service_resource_interaction_commit
+    ON service_resource_interaction (indexed_commit_id);
 
 CREATE INDEX idx_service_resource_interaction_resource
     ON service_resource_interaction (resource_id, interaction_type);

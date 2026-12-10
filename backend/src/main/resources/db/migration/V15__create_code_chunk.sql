@@ -53,9 +53,11 @@ CREATE TABLE code_chunk (
         CHECK (btrim(chunker_version) <> '')
 );
 
-CREATE INDEX idx_code_chunk_file_active_ordinal
-    ON code_chunk (indexed_file_id, retired_at, ordinal);
+CREATE INDEX idx_code_chunk_active_file_ordinal
+    ON code_chunk (indexed_file_id, ordinal)
+    WHERE retired_at IS NULL;
 
-CREATE INDEX idx_code_chunk_search_vector
+CREATE INDEX idx_code_chunk_active_search_vector
     ON code_chunk
-    USING GIN (search_vector);
+    USING GIN (search_vector)
+    WHERE retired_at IS NULL;

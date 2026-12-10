@@ -39,3 +39,6 @@ CREATE INDEX idx_architecture_reconciliation_job_claim
 CREATE INDEX idx_architecture_reconciliation_job_lease
     ON architecture_reconciliation_job (heartbeat_at)
     WHERE status = 'RUNNING';
+
+CREATE INDEX idx_architecture_reconciliation_job_commit
+    ON architecture_reconciliation_job (indexed_commit_id);

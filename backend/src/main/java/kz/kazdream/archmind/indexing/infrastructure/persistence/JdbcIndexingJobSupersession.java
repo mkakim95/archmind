@@ -60,7 +60,7 @@ final class JdbcIndexingJobSupersession {
     void supersedeOlderQueuedJobs(IndexingJob fullJob, Instant supersededAt) {
         jdbc.sql("""
                         WITH RECURSIVE descendants(commit_sha) AS (
-                            SELECT CAST(:fullTargetCommitSha AS VARCHAR(64))
+                            SELECT CAST(:fullTargetCommitSha AS git_commit_sha)
                             UNION
                             SELECT descendant_commit.commit_sha
                             FROM indexing_job descendant

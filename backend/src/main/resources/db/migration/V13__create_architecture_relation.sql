@@ -44,9 +44,6 @@ CREATE TABLE architecture_relation (
         CHECK (jsonb_typeof(attributes) = 'object')
 );
 
-CREATE INDEX idx_architecture_relation_service_type
-    ON architecture_relation (service_id, relation_type);
-
 CREATE INDEX idx_architecture_relation_source_type
     ON architecture_relation (source_node_id, relation_type);
 

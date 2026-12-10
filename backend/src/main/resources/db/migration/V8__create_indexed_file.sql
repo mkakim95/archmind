@@ -3,12 +3,12 @@ CREATE TABLE indexed_file (
     indexed_commit_id UUID NOT NULL,
     service_id UUID NOT NULL,
     repository_id UUID NOT NULL,
-    commit_sha VARCHAR(64) NOT NULL,
+    commit_sha git_commit_sha NOT NULL,
     path TEXT NOT NULL,
     content_hash VARCHAR(64) NOT NULL,
     language VARCHAR(80),
     byte_size BIGINT,
-    status VARCHAR(24) NOT NULL DEFAULT 'DISCOVERED',
+    status VARCHAR(24) NOT NULL DEFAULT 'INDEXED',
     parser_version VARCHAR(120),
     technology_signals JSONB,
     indexed_at TIMESTAMPTZ,
@@ -25,8 +25,6 @@ CREATE TABLE indexed_file (
         UNIQUE (id, service_id),
     CONSTRAINT uq_indexed_file_provenance
         UNIQUE (id, service_id, repository_id, commit_sha, path),
-    CONSTRAINT ck_indexed_file_sha
-        CHECK (commit_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
     CONSTRAINT ck_indexed_file_path
         CHECK (
             btrim(path) <> ''
@@ -41,7 +39,7 @@ CREATE TABLE indexed_file (
     CONSTRAINT ck_indexed_file_byte_size
         CHECK (byte_size IS NULL OR byte_size >= 0),
     CONSTRAINT ck_indexed_file_status
-        CHECK (status IN ('DISCOVERED', 'INDEXING', 'INDEXED', 'FAILED', 'RETIRED')),
+        CHECK (status IN ('INDEXED', 'RETIRED')),
     CONSTRAINT ck_indexed_file_parser_version_not_blank
         CHECK (parser_version IS NULL OR btrim(parser_version) <> ''),
     CONSTRAINT ck_indexed_file_technology_signals_array
@@ -57,16 +55,6 @@ CREATE TABLE indexed_file (
 
 COMMENT ON COLUMN indexed_file.technology_signals IS
     'Repository technology signals emitted while indexing this immutable file snapshot.';
-
-CREATE INDEX idx_indexed_file_provenance_lookup
-    ON indexed_file (repository_id, commit_sha, path);
-
-CREATE INDEX idx_indexed_file_path
-    ON indexed_file (repository_id, path);
-
-CREATE INDEX idx_indexed_file_actionable_status
-    ON indexed_file (status, updated_at)
-    WHERE status IN ('DISCOVERED', 'INDEXING', 'FAILED');
 
 CREATE UNIQUE INDEX uq_indexed_file_active_repository_path
     ON indexed_file (repository_id, path)

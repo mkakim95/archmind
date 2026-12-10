@@ -3,14 +3,14 @@ CREATE TABLE service_catalog_entry (
     repository_id UUID NOT NULL,
     indexed_branch_id UUID NOT NULL,
     group_id UUID,
-    provider VARCHAR(32) NOT NULL,
+    provider source_provider NOT NULL,
     provider_project_id BIGINT NOT NULL,
     language VARCHAR(255),
     framework VARCHAR(255),
     framework_version VARCHAR(255),
     build_tool VARCHAR(255),
     technology_profile_commit_id UUID,
-    last_indexed_commit VARCHAR(64),
+    last_indexed_commit git_commit_sha,
     last_indexing_status VARCHAR(32) NOT NULL DEFAULT 'NOT_INDEXED',
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -19,8 +19,9 @@ CREATE TABLE service_catalog_entry (
         REFERENCES registered_service (id)
         ON DELETE CASCADE,
     CONSTRAINT fk_service_catalog_repository
-        FOREIGN KEY (repository_id, service_id)
-        REFERENCES source_repository (id, service_id)
+        FOREIGN KEY (repository_id, service_id, provider)
+        REFERENCES source_repository (id, service_id, provider)
+        ON UPDATE CASCADE
         ON DELETE CASCADE,
     CONSTRAINT fk_service_catalog_indexed_branch
         FOREIGN KEY (indexed_branch_id, repository_id)
@@ -37,8 +38,7 @@ CREATE TABLE service_catalog_entry (
             repository_id,
             last_indexed_commit
         )
-        REFERENCES indexed_commit (id, service_id, repository_id, commit_sha)
-        ON DELETE CASCADE,
+        REFERENCES indexed_commit (id, service_id, repository_id, commit_sha),
     CONSTRAINT uq_service_catalog_repository
         UNIQUE (repository_id),
     CONSTRAINT uq_service_catalog_indexed_branch
@@ -72,11 +72,6 @@ CREATE TABLE service_catalog_entry (
             technology_profile_commit_id IS NULL
             OR last_indexed_commit IS NOT NULL
         ),
-    CONSTRAINT ck_service_catalog_last_indexed_commit
-        CHECK (
-            last_indexed_commit IS NULL
-            OR last_indexed_commit ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'
-        ),
     CONSTRAINT ck_service_catalog_last_indexing_status
         CHECK (
             last_indexing_status IN (
@@ -88,13 +83,14 @@ CREATE TABLE service_catalog_entry (
         CHECK (
             last_indexing_status <> 'SUCCEEDED'
             OR last_indexed_commit IS NOT NULL
-        ),
-    CONSTRAINT ck_service_catalog_provider
-        CHECK (provider IN ('GITLAB', 'GITHUB', 'GITEA'))
+        )
 );
 
 COMMENT ON COLUMN service_catalog_entry.technology_profile_commit_id IS
     'Indexed commit that grounds the currently published detected technology profile.';
+
+COMMENT ON COLUMN service_catalog_entry.provider IS
+    'Provider of the current repository; fk_service_catalog_repository keeps it equal to source_repository.provider.';
 
 COMMENT ON COLUMN service_catalog_entry.group_id IS
     'Optional catalog group; NULL keeps the service outside every group.';

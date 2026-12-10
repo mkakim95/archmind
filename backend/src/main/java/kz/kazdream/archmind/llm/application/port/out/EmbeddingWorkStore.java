@@ -23,9 +23,6 @@ public interface EmbeddingWorkStore {
             String content,
             String contentHash,
             String modelIdentifier,
-            String modelVersion,
-            int dimensions,
-            String distanceMetric,
             int attemptCount) {}
 }
 

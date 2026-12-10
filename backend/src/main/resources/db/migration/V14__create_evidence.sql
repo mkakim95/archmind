@@ -6,7 +6,7 @@ CREATE TABLE evidence (
     file_path TEXT NOT NULL,
     start_line INTEGER NOT NULL,
     end_line INTEGER NOT NULL,
-    commit_sha VARCHAR(64) NOT NULL,
+    commit_sha git_commit_sha NOT NULL,
     analyzer_name VARCHAR(160) NOT NULL,
     analyzer_version VARCHAR(120) NOT NULL,
     confidence NUMERIC(5, 4) NOT NULL,
@@ -25,8 +25,6 @@ CREATE TABLE evidence (
         CHECK (btrim(file_path) <> '' AND octet_length(file_path) <= 2000),
     CONSTRAINT ck_evidence_line_range
         CHECK (start_line >= 1 AND end_line >= start_line),
-    CONSTRAINT ck_evidence_commit_sha
-        CHECK (commit_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
     CONSTRAINT ck_evidence_analyzer_name_not_blank
         CHECK (btrim(analyzer_name) <> ''),
     CONSTRAINT ck_evidence_analyzer_version_not_blank
@@ -37,14 +35,8 @@ CREATE TABLE evidence (
         CHECK (fingerprint ~ '^[0-9a-f]{64}$')
 );
 
-CREATE INDEX idx_evidence_file_active
-    ON evidence (indexed_file_id, retired_at);
-
 CREATE INDEX idx_evidence_provenance_lookup
     ON evidence (repository_id, commit_sha, file_path, start_line);
-
-CREATE INDEX idx_evidence_analyzer
-    ON evidence (analyzer_name, analyzer_version);
 
 COMMENT ON TABLE evidence IS
     'Immutable source provenance. File replacement retires evidence instead of deleting citations used by chat history.';

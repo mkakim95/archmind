@@ -52,20 +52,6 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
             )
             """;
 
-    private static final String INSERT_NODE_SUPPORT_SQL = """
-            INSERT INTO service_resource_interaction_node (
-                interaction_id, node_id, support_role
-            ) VALUES (?, ?, ?)
-            ON CONFLICT DO NOTHING
-            """;
-
-    private static final String INSERT_RELATION_SUPPORT_SQL = """
-            INSERT INTO service_resource_interaction_relation (
-                interaction_id, relation_id, support_role
-            ) VALUES (?, ?, ?)
-            ON CONFLICT DO NOTHING
-            """;
-
     private static final String INSERT_EVIDENCE_SUPPORT_SQL = """
             INSERT INTO service_resource_interaction_evidence (
                 interaction_id, evidence_id, support_role
@@ -177,7 +163,7 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
         Set<UUID> released = deleteInteractions(serviceId);
         upsertResources(interactions);
         insertInteractions(indexedCommitId, generation, interactions);
-        insertSupport(interactions);
+        insertEvidenceSupport(interactions);
         interactions.forEach(interaction -> released.remove(interaction.resource().id()));
         orphanCleaner.deleteReleased(released);
     }
@@ -291,27 +277,20 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
                 });
     }
 
-    private void insertSupport(List<ResolvedInteraction> interactions) {
-        List<SupportRow> nodes = new ArrayList<>();
-        List<SupportRow> relations = new ArrayList<>();
+    /**
+     * Only evidence support is stored: readers verify an interaction through its
+     * active evidence. Node and relation support still feed the content hash.
+     */
+    private void insertEvidenceSupport(List<ResolvedInteraction> interactions) {
         List<SupportRow> evidence = new ArrayList<>();
         for (ResolvedInteraction interaction : interactions) {
             for (InteractionSupport support : interaction.support()) {
-                SupportRow row = new SupportRow(interaction.id(), support.id(), support.role());
-                switch (support.kind()) {
-                    case NODE -> nodes.add(row);
-                    case RELATION -> relations.add(row);
-                    case EVIDENCE -> evidence.add(row);
+                if (support.kind() == InteractionSupport.Kind.EVIDENCE) {
+                    evidence.add(new SupportRow(interaction.id(), support.id(), support.role()));
                 }
             }
         }
-        insertSupportBatch(INSERT_NODE_SUPPORT_SQL, nodes);
-        insertSupportBatch(INSERT_RELATION_SUPPORT_SQL, relations);
-        insertSupportBatch(INSERT_EVIDENCE_SUPPORT_SQL, evidence);
-    }
-
-    private void insertSupportBatch(String sql, List<SupportRow> rows) {
-        jdbcTemplate.batchUpdate(sql, rows, BATCH_SIZE, (statement, row) -> {
+        jdbcTemplate.batchUpdate(INSERT_EVIDENCE_SUPPORT_SQL, evidence, BATCH_SIZE, (statement, row) -> {
             statement.setObject(1, row.interactionId());
             statement.setObject(2, row.supportId());
             statement.setString(3, row.role());

@@ -121,10 +121,7 @@ public class EmbeddingBatchWorker {
 
     private void validateContracts(List<EmbeddingWork> work) {
         boolean incompatible = work.stream().anyMatch(item ->
-                !properties.modelIdentifier().equals(item.modelIdentifier())
-                        || !properties.modelVersion().equals(item.modelVersion())
-                        || properties.dimensions() != item.dimensions()
-                        || !properties.distanceMetric().equals(item.distanceMetric()));
+                !properties.modelIdentifier().equals(item.modelIdentifier()));
         if (incompatible) {
             throw new IllegalStateException("claimed embedding work does not match the approved model contract");
         }

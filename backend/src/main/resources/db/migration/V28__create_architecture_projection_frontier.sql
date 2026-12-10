@@ -6,11 +6,11 @@ CREATE TABLE architecture_projection_frontier (
     status VARCHAR(32) NOT NULL DEFAULT 'NOT_BUILT',
     analysis_contract_version INTEGER,
     resolver_set_version VARCHAR(64),
+    projection_content_hash VARCHAR(64),
     last_error TEXT,
     requested_at TIMESTAMPTZ,
     completed_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    projection_content_hash VARCHAR(64),
     CONSTRAINT fk_architecture_projection_frontier_service
         FOREIGN KEY (service_id) REFERENCES registered_service (id) ON DELETE CASCADE,
     CONSTRAINT fk_architecture_projection_frontier_commit

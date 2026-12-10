@@ -103,9 +103,6 @@ class EmbeddingBatchWorkerTest {
                 "class Orders {}",
                 "a".repeat(64),
                 EmbeddingProperties.APPROVED_MODEL,
-                EmbeddingProperties.APPROVED_MODEL_VERSION,
-                768,
-                "COSINE",
                 attempt);
     }
 

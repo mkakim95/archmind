@@ -2,8 +2,8 @@ CREATE TABLE architecture_node_evidence (
     service_id UUID NOT NULL,
     node_id UUID NOT NULL,
     evidence_id UUID NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     observed_attributes JSONB NOT NULL DEFAULT '{}'::JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT pk_architecture_node_evidence
         PRIMARY KEY (node_id, evidence_id),
     CONSTRAINT fk_architecture_node_evidence_node

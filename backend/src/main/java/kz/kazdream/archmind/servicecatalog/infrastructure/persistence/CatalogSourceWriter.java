@@ -182,10 +182,10 @@ final class CatalogSourceWriter {
         jdbc.sql("""
                         INSERT INTO source_repository (
                             id, service_id, stable_key, display_name, provider, remote_uri,
-                            default_branch, status, created_at, updated_at
+                            status, created_at, updated_at
                         ) VALUES (
                             :id, :serviceId, :stableKey, :displayName, :provider, :remoteUri,
-                            :defaultBranch, 'REGISTERED', :createdAt, :updatedAt
+                            'REGISTERED', :createdAt, :updatedAt
                         )
                         """)
                 .param("id", repositoryId)
@@ -194,7 +194,6 @@ final class CatalogSourceWriter {
                 .param("displayName", configuration.name())
                 .param("provider", configuration.provider().name())
                 .param("remoteUri", configuration.repositoryUrl())
-                .param("defaultBranch", configuration.indexedBranch())
                 .param("createdAt", CatalogJdbcMapper.databaseTime(createdAt))
                 .param("updatedAt", CatalogJdbcMapper.databaseTime(updatedAt))
                 .update();
@@ -207,7 +206,6 @@ final class CatalogSourceWriter {
                         SET display_name = :displayName,
                             provider = :provider,
                             remote_uri = :remoteUri,
-                            default_branch = :defaultBranch,
                             status = 'REGISTERED',
                             updated_at = :updatedAt
                         WHERE id = :id AND service_id = :serviceId
@@ -215,7 +213,6 @@ final class CatalogSourceWriter {
                 .param("displayName", configuration.name())
                 .param("provider", configuration.provider().name())
                 .param("remoteUri", configuration.repositoryUrl())
-                .param("defaultBranch", configuration.indexedBranch())
                 .param("updatedAt", CatalogJdbcMapper.databaseTime(configuration.updatedAt()))
                 .param("id", repositoryId)
                 .param("serviceId", configuration.id())
@@ -229,7 +226,6 @@ final class CatalogSourceWriter {
                             display_name = :displayName,
                             provider = :provider,
                             remote_uri = :remoteUri,
-                            default_branch = :defaultBranch,
                             updated_at = :updatedAt
                         WHERE id = :id AND service_id = :serviceId
                         """)
@@ -237,7 +233,6 @@ final class CatalogSourceWriter {
                 .param("displayName", configuration.name())
                 .param("provider", configuration.provider().name())
                 .param("remoteUri", configuration.repositoryUrl())
-                .param("defaultBranch", configuration.indexedBranch())
                 .param("updatedAt", CatalogJdbcMapper.databaseTime(configuration.updatedAt()))
                 .param("id", configuration.repositoryId())
                 .param("serviceId", configuration.id())

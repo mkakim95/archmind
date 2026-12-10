@@ -34,30 +34,3 @@ CREATE TABLE architecture_node (
     CONSTRAINT ck_architecture_node_attributes_object
         CHECK (jsonb_typeof(attributes) = 'object')
 );
-
-CREATE INDEX idx_architecture_node_service_type
-    ON architecture_node (service_id, node_type);
-
-CREATE INDEX idx_architecture_node_api_identifier
-    ON architecture_node (
-        service_id,
-        (attributes ->> 'httpMethod'),
-        (attributes ->> 'path')
-    )
-    WHERE node_type = 'API_ENDPOINT';
-
-CREATE INDEX idx_architecture_node_topic_identifier
-    ON architecture_node (
-        service_id,
-        (attributes ->> 'topic')
-    )
-    WHERE node_type IN ('KAFKA_TOPIC', 'KAFKA_EVENT');
-
-CREATE INDEX idx_architecture_node_table_identifier
-    ON architecture_node (
-        service_id,
-        (attributes ->> 'database'),
-        (attributes ->> 'schema'),
-        (attributes ->> 'table')
-    )
-    WHERE node_type = 'DATABASE_TABLE';

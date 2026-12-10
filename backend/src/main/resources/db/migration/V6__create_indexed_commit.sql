@@ -4,7 +4,7 @@ CREATE TABLE indexed_commit (
     repository_id UUID NOT NULL,
     branch_id UUID NOT NULL,
     commit_id UUID NOT NULL,
-    commit_sha VARCHAR(64) NOT NULL,
+    commit_sha git_commit_sha NOT NULL,
     status VARCHAR(24) NOT NULL DEFAULT 'PENDING',
     attempt_count INTEGER NOT NULL DEFAULT 0,
     started_at TIMESTAMPTZ,
@@ -28,8 +28,6 @@ CREATE TABLE indexed_commit (
         UNIQUE (repository_id, branch_id, commit_id),
     CONSTRAINT uq_indexed_commit_identity
         UNIQUE (id, service_id, repository_id, commit_sha),
-    CONSTRAINT ck_indexed_commit_sha
-        CHECK (commit_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
     CONSTRAINT ck_indexed_commit_status
         CHECK (
             status IN (
@@ -53,6 +51,5 @@ CREATE INDEX idx_indexed_commit_branch_status
 CREATE INDEX idx_indexed_commit_commit
     ON indexed_commit (commit_id);
 
-CREATE INDEX idx_indexed_commit_status
-    ON indexed_commit (status, updated_at)
-    WHERE status IN ('PENDING', 'RUNNING', 'FAILED');
+CREATE INDEX idx_indexed_commit_service_commit
+    ON indexed_commit (service_id, commit_sha);

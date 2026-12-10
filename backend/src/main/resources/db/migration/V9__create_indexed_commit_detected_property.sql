@@ -3,7 +3,7 @@ CREATE TABLE indexed_commit_detected_property (
     ordinal SMALLINT NOT NULL,
     property_key VARCHAR(64) NOT NULL,
     property_value VARCHAR(255) NOT NULL,
-    confidence DOUBLE PRECISION NOT NULL,
+    confidence NUMERIC(5, 4) NOT NULL,
     dominance_weight BIGINT NOT NULL,
     supporting_signal_count INTEGER NOT NULL,
     evidence JSONB NOT NULL,

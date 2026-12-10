@@ -14,3 +14,6 @@ CREATE TABLE service_resource_interaction_evidence (
 
 CREATE INDEX idx_service_resource_interaction_evidence_role
     ON service_resource_interaction_evidence (interaction_id, support_role, evidence_id);
+
+CREATE INDEX idx_service_resource_interaction_evidence_evidence
+    ON service_resource_interaction_evidence (evidence_id);

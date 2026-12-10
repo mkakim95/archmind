@@ -47,8 +47,7 @@ public class JdbcChatHistoryStore implements ChatHistoryStore, ChatHistoryLifecy
     public void deleteForService(UUID serviceId) {
         jdbc.sql("""
                         DELETE FROM chat_session session
-                        WHERE session.service_id = :serviceId
-                           OR EXISTS (
+                        WHERE EXISTS (
                                SELECT 1
                                FROM chat_session_service scoped_session
                                WHERE scoped_session.session_id = session.id
@@ -90,13 +89,12 @@ public class JdbcChatHistoryStore implements ChatHistoryStore, ChatHistoryLifecy
             sessionId = UUID.randomUUID();
             jdbc.sql("""
                             INSERT INTO chat_session (
-                                id, service_id, title, status, created_at, updated_at
+                                id, title, status, created_at, updated_at
                             ) VALUES (
-                                :id, :serviceId, :title, 'ACTIVE', :at, :at
+                                :id, :title, 'ACTIVE', :at, :at
                             )
                             """)
                     .param("id", sessionId)
-                    .param("serviceId", selected.getFirst())
                     .param("title", title(question))
                     .param("at", timestamp(at))
                     .update();
