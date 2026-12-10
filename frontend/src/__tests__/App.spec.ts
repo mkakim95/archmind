@@ -53,6 +53,16 @@ describe('App header', () => {
     expect(document.documentElement.lang).toBe('ru')
   })
 
+  it('opens global fact search from the keyboard without entering chat', async () => {
+    const wrapper = mountApp()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }))
+    await wrapper.vm.$nextTick()
+    const search = wrapper.get('dialog[open] input[type="search"]')
+    await search.setValue('resource')
+    await search.trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('dialog[open]').exists()).toBe(false)
+  })
+
   it('offers system, light and dark appearance next to settings', async () => {
     setLocale('ru', false)
     setThemePreference('system', false)

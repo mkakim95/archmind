@@ -7,6 +7,8 @@ public interface SourceLinkBuilder {
 
     SourceProvider provider();
 
+    String commit(String repositoryUrl, String commitSha);
+
     String create(
             String repositoryUrl,
             String commitSha,

@@ -14,6 +14,11 @@ public class GiteaSourceLinkBuilder implements SourceLinkBuilder {
     }
 
     @Override
+    public String commit(String repositoryUrl, String commitSha) {
+        return SourceLinkFormats.webProjectUrl(repositoryUrl) + "/commit/" + SourceLinkFormats.commitSha(commitSha);
+    }
+
+    @Override
     public String create(
             String repositoryUrl,
             String commitSha,

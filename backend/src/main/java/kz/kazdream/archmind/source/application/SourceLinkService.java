@@ -32,6 +32,15 @@ public class SourceLinkService implements SourceLinkPort {
             String path,
             Integer startLine,
             Integer endLine) {
+        return builder(provider).create(repositoryUrl, commitSha, path, startLine, endLine);
+    }
+
+    @Override
+    public String commit(SourceProvider provider, String repositoryUrl, String commitSha) {
+        return builder(provider).commit(repositoryUrl, commitSha);
+    }
+
+    private SourceLinkBuilder builder(SourceProvider provider) {
         if (provider == null) {
             throw new IllegalArgumentException("provider must not be null");
         }
@@ -40,6 +49,6 @@ public class SourceLinkService implements SourceLinkPort {
             throw new IllegalArgumentException(
                     "no source link builder is configured for " + provider.displayName());
         }
-        return builder.create(repositoryUrl, commitSha, path, startLine, endLine);
+        return builder;
     }
 }

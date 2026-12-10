@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { authenticated, signOut } from '@/auth/session'
+import GlobalFactSearch from '@/components/GlobalFactSearch.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import { useI18n } from '@/i18n'
 
@@ -47,6 +48,7 @@ async function leave() {
       </nav>
 
       <div class="header-actions">
+        <GlobalFactSearch v-if="authenticated" />
         <ThemeToggle />
         <button
           v-if="authenticated"

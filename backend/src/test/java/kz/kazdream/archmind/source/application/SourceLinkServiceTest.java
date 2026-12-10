@@ -19,6 +19,17 @@ class SourceLinkServiceTest {
                     new GiteaSourceLinkBuilder()));
 
     @Test
+    void linksIndexedServicesToTheExactRevisionWithoutInventingAFile() {
+        String sha = "a".repeat(40);
+        String remote = "https://forge.example/team/source-service.git";
+        for (SourceProvider provider : SourceProvider.values()) {
+            String path = provider == SourceProvider.GITLAB ? "/-/commit/" : "/commit/";
+            assertThat(links.commit(provider, remote, sha))
+                    .isEqualTo("https://forge.example/team/source-service" + path + sha);
+        }
+    }
+
+    @Test
     void createsCommitPinnedLinksWithEncodedPathsAndLineRanges() {
         String sha = "a".repeat(40);
 

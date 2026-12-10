@@ -3556,6 +3556,8 @@ code {
 }
 
 @media (max-width: 480px) {
+  .app-header .brand-copy { display: none; }
+  .app-header .fact-search-trigger { padding-inline: .45rem; }
   .header-actions { gap: .35rem; }
   .header-actions .sign-out { padding-inline: .5rem; }
   .app-header nav { gap: 1.1rem; }

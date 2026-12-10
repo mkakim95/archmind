@@ -38,6 +38,22 @@ This repository implements implementation steps 0 through 11:
   details, immutable evidence links, safe Mermaid rendering, and runtime LLM
   provider configuration.
 
+## Global fact search
+
+Open **Search** in the header or press **Cmd+K** (**Ctrl+K** on Windows and Linux).
+Enter part of an API path, topic, table or service name. Results show the owning
+service and any confirmed uses, including reads, writes, producers and consumers.
+Use the arrow keys and Enter to open a card, or follow **Source** directly to the
+indexed revision. Each example on a fact card has its own source reference.
+
+Search reads PostgreSQL directly and needs no LLM, embeddings or service selection.
+It includes active services with a successful index and excludes retired evidence.
+Migration V33 enables PostgreSQL's `pg_trgm` extension for substring lookups.
+
+To run the optional PostgreSQL regression test, point `FACT_TEST_DB_URL` (a JDBC URL),
+`FACT_TEST_DB_USER` and `FACT_TEST_DB_PASSWORD` at an empty, migrated test database
+and run `./mvnw -Dtest=JdbcFactLookupIT test`. The test rolls back its fixtures.
+
 ## Toolchain
 
 | Component | Pinned version |

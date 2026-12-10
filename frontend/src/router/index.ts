@@ -23,6 +23,12 @@ const router = createRouter({
       component: () => import('../views/ChatView.vue'),
     },
     {
+      path: '/facts/:id',
+      name: 'fact-details',
+      component: () => import('../views/FactDetailsView.vue'),
+      props: true,
+    },
+    {
       path: '/map',
       name: 'landscape',
       component: () => import('../views/LandscapeView.vue'),
