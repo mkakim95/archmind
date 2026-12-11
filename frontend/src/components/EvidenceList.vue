@@ -25,8 +25,13 @@ const headingId = useId()
       <li v-for="(item, index) in evidence" :key="item.id"
           :id="anchorPrefix && anchorPrefix + '-' + item.id" :tabindex="anchorPrefix ? -1 : undefined" class="evidence-card">
         <div class="evidence-card__topline">
-          <span class="repository-context"><template v-if="anchorPrefix">[{{ index + 1 }}] </template>{{ item.repository }}</span>
-          <span>{{ confidenceLabel(item.confidence) }}</span>
+          <span class="repository-context"><template v-if="anchorPrefix"><span class="evidence-rank">[{{ index + 1 }}]</span> </template>{{ item.repository }}</span>
+          <span class="evidence-confidence">
+            <span class="evidence-confidence__bar" aria-hidden="true">
+              <i :style="{ width: `${Math.min(100, Math.max(0, Math.round(item.confidence * 100)))}%` }"></i>
+            </span>
+            {{ confidenceLabel(item.confidence) }}
+          </span>
         </div>
         <code class="evidence-path">{{ item.filePath }}</code>
         <div class="evidence-meta">

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
+import OdometerNumber from '@/components/OdometerNumber.vue'
 import { useI18n } from '@/i18n'
 
 /** One preview line: a short badge and the fact it labels. */
@@ -32,7 +33,7 @@ const { t } = useI18n()
         <h3>{{ title }}</h3>
         <p>{{ description }}</p>
       </div>
-      <span class="count-pill">{{ count }}</span>
+      <span class="count-pill"><OdometerNumber :value="count" /></span>
     </header>
 
     <div v-if="loading" class="architecture-group__state" role="status">

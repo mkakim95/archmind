@@ -16,150 +16,153 @@
   font-family: var(--font-sans);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial,
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial,
     sans-serif;
-  --font-serif: Georgia, "Times New Roman", Times, serif;
-  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --font-serif: "EB Garamond", Palatino, "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
-  /* Surfaces, from the page backdrop up to raised panels. */
-  --bg: #f6f5f1;
-  --bg-raised: #fbfaf7;
-  --panel: #fff;
-  --panel-solid: #fff;
-  --panel-soft: #fbfaf7;
+  /* Archival ivory surfaces inspired by Tufte editorial monographs. */
+  --bg: #fffff8;
+  --bg-raised: #fbfbf2;
+  --panel: #fffffa;
+  --panel-solid: #fffffa;
+  --panel-soft: #f4f3e8;
 
-  /* Hairlines. `--line` separates, `--line-strong` encloses. */
-  --line: #e4e2da;
-  --line-strong: #cbc8bd;
+  /* Editorial ink & hairline dividers. */
+  --ink: #111111;
+  --ink-inv: #fffff8;
+  --line: #d9d6c8;
+  --line-strong: #232320;
+  --line-frame: #111111;
 
-  /* Text, in descending emphasis. All three clear 4.5:1 on every surface token,
-     including the page background, which is lighter than the panels. */
-  --text: #22211e;
-  --text-soft: #4d4c47;
-  --text-muted: #6f6e66;
+  /* Text, in descending emphasis. All three clear 4.5:1 on every surface token. */
+  --text: #111111;
+  --text-soft: #3a3934;
+  --text-muted: #626058;
 
-  /* The single accent. `--accent-ink` is what sits on top of a solid accent fill. */
-  --accent: #1e3f6b;
-  --accent-strong: #16304f;
-  --accent-ink: #fff;
-  --accent-soft: #eef1f6;
-  --accent-border: #ccd6e4;
+  /* Institutional forest-green accent & crimson danger branch. */
+  --accent: #2a623d;
+  --accent-strong: #1c472b;
+  --accent-ink: #fffff8;
+  --accent-soft: #ecf4ee;
+  --accent-border: #9bc0a7;
 
   /* Status families. Each is a foreground, a tint, and a border. */
-  --success: #2f6647;
-  --success-text: #27543a;
-  --success-bg: #f3f8f4;
-  --success-border: #cbdccf;
-  --danger: #97302e;
-  --danger-text: #7f2a28;
-  --danger-bg: #fbf4f3;
-  --danger-border: #e3cac8;
-  --danger-ink: #fff;
-  --warning: #8a6113;
-  --warning-text: #71510f;
-  --warning-bg: #fbf7ee;
-  --warning-border: #e5d8bb;
-  --info: #1e3f6b;
-  --info-bg: #f1f4f9;
-  --info-border: #ccd6e4;
+  --success: #2a623d;
+  --success-text: #1e4b2d;
+  --success-bg: #ecf4ee;
+  --success-border: #9bc0a7;
+  --danger: #8b0000;
+  --danger-text: #7a0c0c;
+  --danger-bg: #fdf1f1;
+  --danger-border: #dca2a2;
+  --danger-ink: #fffff8;
+  --warning: #8f560b;
+  --warning-text: #734408;
+  --warning-bg: #fbf6e9;
+  --warning-border: #d9be89;
+  --info: #2a623d;
+  --info-bg: #ecf4ee;
+  --info-border: #9bc0a7;
   --blue: var(--info);
 
-  /* Diagram node roles. The outline a node is drawn with already tells the kinds apart, so
-     these tints only reinforce it and stay in the same quiet range as the status families.
-     An architecture kind this build has no tint for keeps the plain panel surface. */
-  --diagram-service-bg: #eef1f6;
-  --diagram-service-line: #9fb2cb;
-  --diagram-endpoint-bg: #f1f4f9;
-  --diagram-endpoint-line: #a8bcd6;
-  --diagram-channel-bg: #fbf7ee;
-  --diagram-channel-line: #d3bf92;
-  --diagram-datastore-bg: #f3f8f4;
-  --diagram-datastore-line: #a6c3b0;
+  /* Diagram node roles. */
+  --diagram-service-bg: #ecf4ee;
+  --diagram-service-line: #2a623d;
+  --diagram-endpoint-bg: #f4f3e8;
+  --diagram-endpoint-line: #3a3934;
+  --diagram-channel-bg: #fbf6e9;
+  --diagram-channel-line: #a67428;
+  --diagram-datastore-bg: #edf2f5;
+  --diagram-datastore-line: #3d5d76;
 
   /* Form controls that paint their own track. */
-  --control-track: #e8e6df;
-  --control-knob: #fff;
-  --control-knob-shadow: 0 1px 1px rgb(34 33 30 / 18%);
+  --control-track: #e6e3d5;
+  --control-knob: #fffff8;
+  --control-knob-shadow: 0 1px 2px rgb(17 17 17 / 22%);
 
-  /* Depth. Dark themes need heavier shadows to read at all. */
-  --shadow: 0 1px 2px rgb(34 33 30 / 6%);
-  --shadow-raised: 0 2px 6px rgb(34 33 30 / 8%);
-  --shadow-lg: 0 1rem 3rem rgb(34 33 30 / 18%);
-  --shadow-drawer: -1px 0 2.5rem rgb(34 33 30 / 12%);
-  --overlay: rgb(34 33 30 / 38%);
-  --selection-ink: #fff;
+  /* Crisp editorial elevation. */
+  --shadow: 0 1px 0 rgb(17 17 17 / 6%);
+  --shadow-raised: 0 10px 28px -14px rgb(17 17 17 / 16%);
+  --shadow-lg: 0 1.4rem 3.5rem rgb(17 17 17 / 22%);
+  --shadow-drawer: -4px 0 3rem rgb(17 17 17 / 16%);
+  --overlay: rgb(17 17 15 / 44%);
+  --selection-ink: #fffff8;
 
-  --radius-sm: 4px;
+  --radius-sm: 3px;
   --radius: 6px;
-  --radius-lg: 10px;
+  --radius-lg: 8px;
   --radius-pill: 999px;
 
-  --ease: cubic-bezier(0.2, 0, 0.2, 1);
-  --transition: 150ms var(--ease);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
+  --transition: 180ms var(--ease);
   --content-max-width: 1360px;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Warm charcoal rather than black, so the paper character survives the switch. */
-  --bg: #1a1917;
-  --bg-raised: #221f1d;
-  --panel: #211f1c;
-  --panel-solid: #211f1c;
-  --panel-soft: #272521;
+  /* Editorial obsidian paper with luminous archival ink. */
+  --bg: #10110f;
+  --bg-raised: #161815;
+  --panel: #171916;
+  --panel-solid: #171916;
+  --panel-soft: #1f221e;
 
-  --line: #35322d;
-  --line-strong: #4b4841;
+  --ink: #f3f1e7;
+  --ink-inv: #10110f;
+  --line: #2d302a;
+  --line-strong: #5c6156;
+  --line-frame: #d8d5c8;
 
-  --text: #edebe5;
-  --text-soft: #c3bfb6;
-  --text-muted: #969289;
+  --text: #f3f1e7;
+  --text-soft: #c7c4b8;
+  --text-muted: #939085;
 
-  /* Navy is unreadable on a dark surface, so the accent lifts to a steel blue and
-     `--accent-strong` brightens on hover instead of darkening. */
-  --accent: #8fb6e8;
-  --accent-strong: #b0ccf1;
-  --accent-ink: #16233a;
-  --accent-soft: #22304a;
-  --accent-border: #3c4f70;
+  /* Forest green lifts to luminous botanical emerald on obsidian. */
+  --accent: #63bd83;
+  --accent-strong: #81d19d;
+  --accent-ink: #0c1910;
+  --accent-soft: #172a1e;
+  --accent-border: #326243;
 
-  --success: #7cc79c;
-  --success-text: #8ed0aa;
-  --success-bg: #17251d;
-  --success-border: #31503c;
-  --danger: #ef9a95;
-  --danger-text: #f2a8a3;
-  --danger-bg: #2a1b1a;
-  --danger-border: #553836;
-  --danger-ink: #2a1210;
-  --warning: #dfb469;
-  --warning-text: #e5bf7b;
-  --warning-bg: #262013;
-  --warning-border: #4e4124;
-  --info: #8fb6e8;
-  --info-bg: #1c2532;
-  --info-border: #354763;
+  --success: #63bd83;
+  --success-text: #81d19d;
+  --success-bg: #14261b;
+  --success-border: #2e5c3f;
+  --danger: #e86c68;
+  --danger-text: #f28a87;
+  --danger-bg: #2b1414;
+  --danger-border: #6e2c2a;
+  --danger-ink: #1c0808;
+  --warning: #e2b35e;
+  --warning-text: #ebc278;
+  --warning-bg: #261e10;
+  --warning-border: #5c461f;
+  --info: #63bd83;
+  --info-bg: #172a1e;
+  --info-border: #326243;
 
-  --diagram-service-bg: #22304a;
-  --diagram-service-line: #4d648c;
-  --diagram-endpoint-bg: #1c2532;
-  --diagram-endpoint-line: #40567a;
-  --diagram-channel-bg: #262013;
-  --diagram-channel-line: #5f4f2c;
-  --diagram-datastore-bg: #17251d;
-  --diagram-datastore-line: #3c6249;
+  --diagram-service-bg: #172a1e;
+  --diagram-service-line: #63bd83;
+  --diagram-endpoint-bg: #1f221e;
+  --diagram-endpoint-line: #8a887d;
+  --diagram-channel-bg: #261e10;
+  --diagram-channel-line: #c99842;
+  --diagram-datastore-bg: #16222c;
+  --diagram-datastore-line: #6792b8;
 
-  --control-track: #3b3833;
-  --control-knob: #dedbd4;
-  --control-knob-shadow: 0 1px 2px rgb(0 0 0 / 45%);
+  --control-track: #343831;
+  --control-knob: #e5e2d7;
+  --control-knob-shadow: 0 1px 2px rgb(0 0 0 / 50%);
 
-  --shadow: 0 1px 2px rgb(0 0 0 / 40%);
-  --shadow-raised: 0 2px 8px rgb(0 0 0 / 45%);
-  --shadow-lg: 0 1rem 3rem rgb(0 0 0 / 55%);
-  --shadow-drawer: -1px 0 2.5rem rgb(0 0 0 / 50%);
-  --overlay: rgb(8 7 6 / 62%);
-  --selection-ink: #16233a;
+  --shadow: 0 1px 0 rgb(0 0 0 / 45%);
+  --shadow-raised: 0 10px 28px -12px rgb(0 0 0 / 60%);
+  --shadow-lg: 0 1.4rem 3.5rem rgb(0 0 0 / 65%);
+  --shadow-drawer: -4px 0 3rem rgb(0 0 0 / 60%);
+  --overlay: rgb(5 6 5 / 68%);
+  --selection-ink: #0c1910;
 }
 
 * {

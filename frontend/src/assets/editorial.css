@@ -1,0 +1,1636 @@
+/* ArchMind Editorial Telemetry Layer
+   Inspired by Tufte academic monographs & live situation-room telemetry HUDs (ai-2027.com).
+   Loaded after main.css so structural layout and responsive breakpoints stay intact while
+   elevating typography, archival framing, and kinetic micro-interactions. */
+
+:root {
+  --editorial-shadow: rgb(17 17 17 / 10%);
+  --editorial-shadow-strong: rgb(17 17 17 / 16%);
+}
+
+:root[data-theme="dark"] {
+  --editorial-shadow: rgb(0 0 0 / 50%);
+  --editorial-shadow-strong: rgb(0 0 0 / 68%);
+}
+
+/* Subtle archival millimeter dot grid on the paper canvas. */
+body {
+  background-color: var(--bg);
+  background-image: radial-gradient(color-mix(in srgb, var(--ink) 8%, transparent) 0.75px, transparent 0.75px);
+  background-size: 26px 26px;
+  background-position: -1px -1px;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+}
+
+/* ── Signature Keyframes ───────────────────────────────────────────────── */
+
+@keyframes editorial-curtain {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0);
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+    transform: translateY(0);
+  }
+}
+
+@keyframes editorial-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes editorial-drawer-open {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes evidence-spotlight {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  65% {
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 0%, transparent);
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+
+@keyframes progress-shimmer {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 28px 0;
+  }
+}
+
+@keyframes edge-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes tufte-card-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-100% - 4px)) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, calc(-100% - 10px)) scale(1);
+  }
+}
+
+@keyframes dialog-unveil {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes square-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+/* ── Masthead & Scroll Progress Hairline ───────────────────────────────── */
+
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  border-bottom: 1.5px solid var(--line-frame);
+  background: var(--bg);
+}
+
+.brand {
+  gap: 0.65rem;
+}
+
+.brand-mark {
+  width: 2.05rem;
+  height: 2.05rem;
+  transition: transform 280ms var(--ease-snap);
+}
+
+.brand:hover .brand-mark {
+  transform: scale(1.08) rotate(-4deg);
+}
+
+.brand-copy strong {
+  font-family: var(--font-serif);
+  font-size: 1.48rem;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  line-height: 1;
+}
+
+.app-header nav {
+  gap: 0.35rem;
+}
+
+.app-header nav a {
+  position: relative;
+  padding: 0.42rem 0.85rem;
+  border: 1px solid transparent;
+  border-bottom: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-soft);
+  font-family: var(--font-serif);
+  font-size: 1.06rem;
+  font-weight: 500;
+  letter-spacing: 0.005em;
+  transition:
+    color var(--transition),
+    background var(--transition),
+    border-color var(--transition),
+    transform var(--transition);
+}
+
+.app-header nav a::after {
+  content: "";
+  position: absolute;
+  left: 0.85rem;
+  right: 0.85rem;
+  bottom: 0.2rem;
+  height: 1.5px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 240ms var(--ease-snap);
+}
+
+.app-header nav a:hover {
+  color: var(--text);
+  border-bottom-color: transparent;
+}
+
+.app-header nav a:hover::after {
+  transform: scaleX(1);
+}
+
+.app-header nav a.router-link-active {
+  border-color: var(--line-frame);
+  color: var(--ink-inv);
+  background: var(--ink);
+  font-weight: 500;
+}
+
+.app-header nav a.router-link-active::after {
+  display: none;
+}
+
+.settings-link {
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.settings-link:hover {
+  border-color: var(--line-frame);
+  color: var(--ink-inv);
+  background: var(--ink);
+}
+
+.settings-link.router-link-active {
+  border-color: var(--line-frame);
+  color: var(--ink-inv);
+  background: var(--ink);
+}
+
+.theme-switch {
+  border: 1px solid var(--line-frame);
+  background: var(--panel);
+}
+
+.theme-switch__option--active {
+  color: var(--ink-inv);
+  background: var(--ink);
+  box-shadow: none;
+}
+
+.theme-switch__option:not(.theme-switch__option--active):hover {
+  background: var(--panel-soft);
+}
+
+/* ── Editorial Display & Micro-Telemetry Typography ────────────────────── */
+
+.page-heading,
+.chat-heading,
+.detail-hero {
+  border-bottom: 1.5px solid var(--line-frame);
+  animation: editorial-curtain 460ms var(--ease) both;
+}
+
+.page-heading h1,
+.chat-heading h1,
+.detail-hero h1,
+.hero h1,
+.landscape h1,
+.impact-heading h1,
+.architecture-page__header h1,
+.fact-detail h1 {
+  font-family: var(--font-serif);
+  font-size: clamp(2rem, 3.3vw, 2.75rem);
+  font-weight: 400;
+  letter-spacing: -0.024em;
+  line-height: 1.06;
+}
+
+.page-intro,
+.chat-heading p:last-child,
+.hero-copy {
+  font-family: var(--font-serif);
+  font-size: 1.12rem;
+  line-height: 1.55;
+  color: var(--text-soft);
+  text-wrap: pretty;
+}
+
+.eyebrow,
+.service-facts dt,
+.detail-metrics article > span:first-child,
+.detected-properties dt,
+.settings-overview span,
+.failure-facts dt,
+.failure-trace h3,
+.failure-log h3,
+.ungrouped-block__label {
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.section-heading {
+  border-bottom: 1px solid var(--line-frame);
+}
+
+.section-heading h2 {
+  font-family: var(--font-serif);
+  font-size: 1.55rem;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+}
+
+.section-heading h3 {
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+
+/* ── Crisp Editorial Ink-Invert Buttons ────────────────────────────────── */
+
+.button {
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  transition:
+    border-color var(--transition),
+    background var(--transition),
+    color var(--transition),
+    box-shadow var(--transition),
+    transform var(--transition);
+}
+
+.button--primary {
+  border: 1.5px solid var(--ink);
+  color: var(--ink-inv);
+  background: var(--ink);
+}
+
+.button--primary:not(:disabled):hover {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  background: var(--accent);
+  transform: translateY(-1px);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--ink) 22%, transparent);
+}
+
+.button--secondary {
+  border: 1px solid var(--line-frame);
+  color: var(--text);
+  background: var(--panel);
+}
+
+.button--secondary:not(:disabled):hover {
+  border-color: var(--ink);
+  color: var(--ink-inv);
+  background: var(--ink);
+  transform: translateY(-1px);
+}
+
+.button--ghost:not(:disabled):hover {
+  border-color: var(--line);
+  background: var(--panel-soft);
+}
+
+.button--accent {
+  border: 1.5px solid var(--accent);
+  color: var(--accent);
+  background: var(--panel);
+}
+
+.button--accent:not(:disabled):hover {
+  color: var(--accent-ink);
+  background: var(--accent);
+  transform: translateY(-1px);
+}
+
+.button--danger {
+  border: 1.5px solid var(--danger);
+  color: var(--danger);
+  background: var(--panel);
+}
+
+.button--danger:not(:disabled):hover {
+  color: var(--danger-ink);
+  background: var(--danger);
+  transform: translateY(-1px);
+}
+
+/* ── Telemetry HUD Strips (Catalog Summary, Detail Metrics, Settings) ──── */
+
+.catalog-summary {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.4rem 2.2rem;
+  align-items: center;
+  padding: 1rem 1.35rem;
+  border: 1.5px solid var(--line-frame);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 4px 4px 0 var(--editorial-shadow);
+  animation: editorial-rise 380ms var(--ease) both;
+}
+
+.catalog-summary__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.55rem;
+  border-radius: var(--radius-sm);
+  color: var(--ink-inv);
+  background: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.catalog-summary__tag-dot {
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.catalog-summary > div:not(.telemetry-matrix) {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.15rem 0.55rem;
+  align-items: baseline;
+}
+
+.catalog-summary strong {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 1.38rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.catalog-summary span:not(.odometer-digit):not(.catalog-summary__tag):not(.catalog-summary__tag-dot) {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.detail-metrics,
+.settings-overview {
+  border: 1.5px solid var(--line-frame);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 4px 4px 0 var(--editorial-shadow);
+  animation: editorial-rise 420ms var(--ease) both;
+}
+
+.detail-metrics strong,
+.settings-overview strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.count-pill {
+  border: 1px solid var(--line-frame);
+  color: var(--ink-inv);
+  background: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-badge {
+  border-width: 1px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+}
+
+/* ── Service Catalog Cards & Editorial Unveil ──────────────────────────── */
+
+.service-card,
+.group-node {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  transition:
+    border-color 200ms var(--ease),
+    box-shadow 220ms var(--ease),
+    transform 220ms var(--ease);
+}
+
+.service-card {
+  animation: none;
+}
+
+.service-card:hover {
+  border-color: var(--line-frame);
+  box-shadow: 3px 3px 0 var(--editorial-shadow);
+  transform: translateY(-1px);
+}
+
+.service-card--open {
+  border-color: var(--line-frame);
+  box-shadow: 4px 4px 0 color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.service-card__body,
+.group-node__body {
+  animation: editorial-drawer-open 280ms var(--ease-snap) both;
+}
+
+.service-monogram,
+.group-monogram,
+.architecture-group__icon {
+  border: 1px solid var(--line-frame);
+  color: var(--ink-inv);
+  background: var(--ink);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  transition: background var(--transition), border-color var(--transition), transform var(--transition);
+}
+
+.service-card:hover .service-monogram,
+.service-card--open .service-monogram,
+.architecture-card:hover .architecture-group__icon {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.service-card__name {
+  font-family: var(--font-serif);
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.service-card__repo,
+.service-card__branch,
+.group-node__path {
+  font-family: var(--font-mono);
+}
+
+.group-node__name {
+  font-family: var(--font-serif);
+  font-size: 1.12rem;
+  font-weight: 600;
+}
+
+.architecture-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  animation: editorial-rise 380ms var(--ease) both;
+  transition:
+    border-color 200ms var(--ease),
+    box-shadow 220ms var(--ease),
+    transform 220ms var(--ease);
+}
+
+.architecture-card:nth-child(2) { animation-delay: 50ms; }
+.architecture-card:nth-child(3) { animation-delay: 100ms; }
+.architecture-card:nth-child(4) { animation-delay: 150ms; }
+
+.architecture-card:hover,
+.architecture-card:focus-visible {
+  border-color: var(--line-frame);
+  box-shadow: 4px 4px 0 var(--editorial-shadow);
+  transform: translateY(-2px);
+}
+
+.architecture-card h3 {
+  font-family: var(--font-serif);
+  font-size: 1.16rem;
+  font-weight: 600;
+}
+
+.architecture-card__more span {
+  display: inline-block;
+  transition: transform 200ms var(--ease-snap);
+}
+
+.architecture-card:hover .architecture-card__more span {
+  transform: translateX(4px);
+}
+
+.fact-card {
+  border: 1px solid var(--line);
+  animation: editorial-rise 320ms var(--ease) both;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+.fact-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: 2px 2px 0 var(--editorial-shadow);
+}
+
+/* ── Chat Workspace, Tufte Footnotes & Answer Monograph ────────────────── */
+
+.service-selector {
+  border: 1.5px solid var(--line-frame);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 4px 4px 0 var(--editorial-shadow);
+}
+
+.selector-heading h2 {
+  font-family: var(--font-serif);
+  font-size: 1.18rem;
+  font-weight: 500;
+}
+
+.question-composer {
+  border: 1.5px solid var(--line-frame);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 4px 4px 0 var(--editorial-shadow);
+  transition: box-shadow 220ms var(--ease), border-color 220ms var(--ease);
+}
+
+.question-composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: 4px 4px 0 color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.question-composer > label {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.question-composer textarea {
+  border: 1px solid var(--line);
+  background: var(--bg-raised);
+  font-family: var(--font-serif);
+  font-size: 1.08rem;
+}
+
+.chat-question {
+  border: 1px solid var(--line-frame);
+  background: var(--panel-soft);
+  box-shadow: 3px 3px 0 var(--editorial-shadow);
+  animation: editorial-rise 300ms var(--ease) both;
+}
+
+.chat-question strong {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.chat-question p {
+  font-family: var(--font-serif);
+  font-size: 1.08rem;
+  line-height: 1.55;
+}
+
+.answer-panel {
+  position: relative;
+  border: 1.5px solid var(--line-frame);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 5px 5px 0 var(--editorial-shadow);
+  animation: editorial-curtain 480ms var(--ease) both;
+}
+
+.answer-panel__header h2 {
+  font-family: var(--font-serif);
+  font-size: 1.32rem;
+  font-weight: 500;
+}
+
+.answer-text {
+  max-width: 68ch;
+  font-family: var(--font-serif);
+  font-size: 1.16rem;
+  line-height: 1.72;
+  text-wrap: pretty;
+}
+
+.answer-text h1,
+.answer-text h2,
+.answer-text h3,
+.answer-text h4 {
+  font-family: var(--font-serif);
+  font-weight: 500;
+  margin-top: 1.25em;
+  margin-bottom: 0.45em;
+}
+
+.answer-text blockquote {
+  margin: 1rem 0;
+  padding: 0.55rem 1rem;
+  border-left: 2.5px solid var(--accent);
+  background: var(--panel-soft);
+  font-style: italic;
+}
+
+.answer-text code {
+  padding: 0.1em 0.34em;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-soft);
+  font-size: 0.8em;
+}
+
+.answer-text pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* Signature ai-2027.com superscript footnotes & forest-green floating hover card. */
+.chat-footnote {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.22rem;
+  margin: 0 0.05rem;
+  border-radius: 3px;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.72em;
+  font-weight: 700;
+  vertical-align: super;
+  line-height: 1.2;
+  transition: background var(--transition), color var(--transition), transform var(--transition);
+}
+
+.chat-footnote:hover,
+.chat-footnote:focus-visible {
+  color: var(--accent-ink);
+  background: var(--accent);
+  transform: translateY(-1px);
+}
+
+.tufte-footnote-card {
+  position: absolute;
+  z-index: 50;
+  width: min(26rem, calc(100% - 2rem));
+  padding: 0.9rem 1rem;
+  border: 1.5px solid #1d482b;
+  border-radius: var(--radius);
+  color: #fffff8;
+  background: #2a623d;
+  box-shadow: 0 16px 36px rgb(17 17 17 / 32%);
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 10px));
+  animation: tufte-card-in 190ms var(--ease-snap) both;
+}
+
+:root[data-theme="dark"] .tufte-footnote-card {
+  border-color: var(--accent);
+  color: #f3f1e7;
+  background: #173a24;
+  box-shadow: 0 16px 36px rgb(0 0 0 / 65%);
+}
+
+.tufte-footnote-card__head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.45rem;
+}
+
+.tufte-footnote-card__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.85rem;
+  padding: 0.16rem 0.4rem;
+  border: 1px solid color-mix(in srgb, var(--accent-ink) 65%, transparent);
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.tufte-footnote-card__repo {
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tufte-footnote-card__path {
+  display: block;
+  overflow: hidden;
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.96;
+}
+
+.tufte-footnote-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.7rem;
+  margin-top: 0.45rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid color-mix(in srgb, var(--accent-ink) 24%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  opacity: 0.88;
+}
+
+.evidence-card {
+  border: 1px solid var(--line);
+  background: var(--panel-soft);
+  transition:
+    border-color var(--transition),
+    transform var(--transition),
+    background var(--transition);
+  animation: editorial-rise 320ms var(--ease) both;
+}
+
+.evidence-card:nth-child(2) { animation-delay: 40ms; }
+.evidence-card:nth-child(3) { animation-delay: 80ms; }
+.evidence-card:nth-child(4) { animation-delay: 120ms; }
+
+.evidence-card:hover {
+  border-color: var(--line-frame);
+  transform: translateY(-1px);
+}
+
+.evidence-card:focus {
+  outline: 2px solid var(--accent);
+  animation: evidence-spotlight 1.1s var(--ease);
+}
+
+/* ── Live Indexing Progress Bar Shimmer ────────────────────────────────── */
+
+.progress-track {
+  border: 1px solid var(--line);
+  background: var(--control-track);
+}
+
+.progress-track span {
+  background-color: var(--accent);
+  background-image: repeating-linear-gradient(
+    -55deg,
+    transparent 0 7px,
+    color-mix(in srgb, var(--accent-ink) 20%, transparent) 7px 14px
+  );
+  background-size: 28px 28px;
+  animation: progress-shimmer 1.1s linear infinite;
+}
+
+.progress-track--context span {
+  background-color: var(--ink);
+}
+
+.current-job {
+  border: 1.5px solid var(--line-frame);
+  border-left: 4px solid var(--accent);
+  box-shadow: 4px 4px 0 color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* ── Mermaid Diagram Editorial Framing & Animated Edge Flow ────────────── */
+
+.mermaid-host {
+  border: 1.5px solid var(--line-frame);
+  background-color: var(--panel);
+  background-image: radial-gradient(color-mix(in srgb, var(--ink) 7%, transparent) 0.7px, transparent 0.7px);
+  background-size: 20px 20px;
+}
+
+.mermaid-host svg {
+  animation: editorial-curtain 520ms var(--ease) both;
+}
+
+.mermaid-host .node > rect,
+.mermaid-host .node > polygon,
+.mermaid-host .node > path,
+.mermaid-host .node > circle,
+.mermaid-host .node .basic.label-container {
+  fill: var(--diagram-node-bg) !important;
+  stroke: var(--diagram-node-line) !important;
+}
+
+.mermaid-host .node .nodeLabel,
+.mermaid-host .node text,
+.mermaid-host .node tspan {
+  fill: var(--text) !important;
+  color: var(--text) !important;
+}
+
+:root[data-theme="dark"] .mermaid-host .flowchart-link {
+  stroke: var(--text-soft) !important;
+}
+
+:root[data-theme="dark"] .mermaid-host .marker {
+  fill: var(--text-soft) !important;
+  stroke: var(--text-soft) !important;
+}
+
+.mermaid-host .flowchart-link.is-selected {
+  stroke: var(--accent) !important;
+  stroke-width: 2.75px !important;
+  stroke-dasharray: 8 4 !important;
+  animation: edge-flow 750ms linear infinite;
+}
+
+/* ── Landscape, Impact & Dialog Polish ─────────────────────────────────── */
+
+.map-filters,
+.map-panel {
+  border: 1.5px solid var(--line-frame) !important;
+  box-shadow: 4px 4px 0 var(--editorial-shadow);
+}
+
+.fact-search,
+.failure-dialog,
+.confirmation-dialog {
+  border: 1.5px solid var(--line-frame);
+  box-shadow: 8px 8px 0 var(--editorial-shadow-strong), var(--shadow-lg);
+}
+
+.fact-search[open],
+.failure-dialog[open],
+.confirmation-dialog[open] {
+  animation: dialog-unveil 220ms var(--ease-snap) both;
+}
+
+.fact-search::backdrop,
+.failure-dialog::backdrop,
+.confirmation-dialog::backdrop,
+.form-dialog::backdrop {
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.form-drawer {
+  border-left: 1.5px solid var(--line-frame);
+}
+
+/* ── Editorial Login Dossier Spread ────────────────────────────────────── */
+
+.login {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 2.5rem 1.5rem;
+}
+
+.login__spread {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(20rem, 25rem);
+  gap: clamp(2rem, 5vw, 4.5rem);
+  align-items: center;
+  width: min(1040px, 100%);
+}
+
+.login__dossier {
+  display: grid;
+  gap: 1.35rem;
+  animation: editorial-curtain 620ms var(--ease) both;
+}
+
+.login__title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.login__wordmark {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(3rem, 5.4vw, 4.35rem);
+  font-weight: 400;
+  letter-spacing: -0.03em;
+  line-height: 0.96;
+}
+
+.login__tagline {
+  max-width: 44ch;
+  margin: 0;
+  color: var(--text-soft);
+  font-family: var(--font-serif);
+  font-size: 1.24rem;
+  line-height: 1.52;
+  text-wrap: pretty;
+}
+
+.login__meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.9rem;
+  align-items: center;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--line);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.login__meta-sep {
+  width: 1px;
+  height: 0.75rem;
+  background: var(--line-strong);
+  opacity: 0.45;
+}
+
+.login__card {
+  width: 100%;
+  padding: 2.15rem;
+  border: 1.5px solid var(--line-frame);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 7px 7px 0 var(--editorial-shadow-strong);
+  animation: editorial-rise 480ms var(--ease) 80ms both;
+}
+
+.login__brand {
+  padding-bottom: 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.login__brand strong {
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.login__reveal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.login__reveal:hover:not(:disabled) {
+  color: var(--text);
+}
+
+/* ── Answer Thinking Telemetry Box ─────────────────────────────────────── */
+
+.answer-loading {
+  border: 1.5px solid var(--line-frame);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 4px 4px 0 color-mix(in srgb, var(--accent) 16%, transparent);
+  animation: editorial-rise 280ms var(--ease) both;
+}
+
+/* ── Odometer Number Drum ──────────────────────────────────────────────── */
+
+.odometer {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+
+.odometer__slot {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  height: 1.15em;
+  line-height: 1.15em;
+  vertical-align: bottom;
+}
+
+.odometer__digit {
+  display: inline-block;
+  will-change: transform, opacity;
+}
+
+.odometer__digit--rolling {
+  animation: odometer-roll-in 380ms var(--ease-snap) both;
+}
+
+.odometer__slot[data-prev]::before {
+  content: attr(data-prev);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.odometer__slot--rolling[data-prev]::before {
+  animation: odometer-roll-out 380ms var(--ease-snap) both;
+}
+
+@keyframes odometer-roll-in {
+  from {
+    opacity: 0;
+    transform: translateY(85%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes odometer-roll-out {
+  from {
+    opacity: 0.75;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-85%);
+  }
+}
+
+/* ── Top Scroll Progress Hairline & Left Metro Spine ───────────────────── */
+
+.scroll-hairline {
+  position: fixed;
+  z-index: 45;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  pointer-events: none;
+  background: transparent;
+}
+
+.scroll-hairline__bar {
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform 80ms linear;
+}
+
+.metro-rail {
+  position: fixed;
+  z-index: 25;
+  top: 50%;
+  left: 1.15rem;
+  display: none;
+  align-items: center;
+  gap: 0.6rem;
+  transform: translateY(-50%);
+  pointer-events: auto;
+}
+
+@media (min-width: 1520px) {
+  .metro-rail {
+    display: flex;
+  }
+}
+
+.metro-rail__svg {
+  width: 18px;
+  overflow: visible;
+  flex: 0 0 auto;
+}
+
+.metro-rail__track {
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+
+.metro-rail__fill {
+  stroke: var(--ink);
+  stroke-width: 2;
+  transition: stroke-dashoffset 140ms linear;
+}
+
+.metro-rail__node {
+  fill: var(--bg);
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+  cursor: pointer;
+  transition: fill 220ms var(--ease), stroke 220ms var(--ease), r 200ms var(--ease);
+}
+
+.metro-rail__node--passed {
+  fill: var(--ink);
+  stroke: var(--ink);
+}
+
+.metro-rail__node--active {
+  fill: var(--accent);
+  stroke: var(--ink);
+}
+
+.metro-rail__labels {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  opacity: 0;
+  transform: translateX(-6px);
+  pointer-events: none;
+  transition: opacity 280ms var(--ease), transform 280ms var(--ease);
+}
+
+.metro-rail:hover .metro-rail__labels,
+.metro-rail:focus-within .metro-rail__labels {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.metro-rail__btn {
+  max-width: 11rem;
+  overflow: hidden;
+  padding: 0.16rem 0.4rem;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--transition), border-color var(--transition);
+}
+
+.metro-rail__btn:hover,
+.metro-rail__btn--active {
+  border-color: var(--line-frame);
+  color: var(--text);
+}
+
+/* ── Telemetry Unit-Square Matrix (Catalog Readiness HUD) ──────────────── */
+
+.telemetry-matrix {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding-left: 1.15rem;
+  border-left: 1px solid var(--line);
+}
+
+.telemetry-matrix__label {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.telemetry-matrix__squares {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  max-width: 11.5rem;
+  align-items: center;
+}
+
+.telemetry-matrix__sq {
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--line-frame);
+  border-radius: 1.5px;
+  background: transparent;
+  transition: background 260ms var(--ease), border-color 260ms var(--ease), transform 200ms var(--ease);
+}
+
+.telemetry-matrix__sq:hover {
+  transform: scale(1.45);
+}
+
+.telemetry-matrix__sq--ready {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.telemetry-matrix__sq--running {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 45%, var(--bg));
+  animation: square-pulse 1.5s ease-in-out infinite;
+}
+
+.telemetry-matrix__sq--failed {
+  border-color: var(--danger);
+  background: var(--danger);
+}
+
+.telemetry-matrix__sq--inactive {
+  border-color: var(--line-strong);
+  opacity: 0.45;
+}
+
+/* ── UI/UX Refinements: Hierarchy, Copy Control, Metrics, Evidence & Mobile ── */
+
+/* Static group counters stay quiet; destructive delete action uses muted crimson. */
+.group-node__counts .count-pill {
+  border-color: var(--line-strong);
+  color: var(--text-soft);
+  background: var(--panel);
+  font-weight: 500;
+}
+
+.text-button--danger {
+  color: var(--danger);
+}
+
+.text-button--danger:hover {
+  color: var(--danger-text);
+}
+
+/* Crisp bordered copy control in chat header & answer header. */
+.copy-control {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.copy-button {
+  display: inline-flex;
+  gap: 0.38rem;
+  align-items: center;
+  padding: 0.28rem 0.6rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-soft);
+  background: var(--panel);
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition:
+    border-color var(--transition),
+    background var(--transition),
+    color var(--transition);
+}
+
+.copy-button:hover {
+  border-color: var(--ink);
+  color: var(--ink-inv);
+  background: var(--ink);
+}
+
+.copy-button--copied {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+/* Evidence card rank tag, visual confidence bar & clean wrap-safe metadata. */
+.evidence-rank {
+  display: inline-block;
+  margin-right: 0.25rem;
+  padding: 0.04rem 0.28rem;
+  border-radius: 2px;
+  color: var(--accent-ink);
+  background: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.evidence-confidence {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+.evidence-confidence__bar {
+  display: inline-block;
+  width: 2.1rem;
+  height: 0.3rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--control-track);
+}
+
+.evidence-confidence__bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.evidence-meta {
+  gap: 0.3rem 0.45rem;
+}
+
+.evidence-meta span {
+  padding: 0.1rem 0.38rem;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel);
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+}
+
+.evidence-meta span:not(:last-child)::after {
+  display: none;
+  content: none;
+}
+
+/* Balanced Chat layout & cleaner nested service rows. */
+.chat-layout {
+  grid-template-columns: 304px minmax(0, 1fr);
+}
+
+.selector-heading__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.mobile-panel-toggle {
+  display: none;
+}
+
+.scope-picker .service-options {
+  max-height: min(36vh, 22rem);
+}
+
+.chat-sessions {
+  min-height: 5.5rem;
+  max-height: 28vh;
+}
+
+.service-option {
+  padding: 0.5rem 0.5rem;
+  border-left: 2.5px solid transparent;
+}
+
+.service-option:has(input:checked) {
+  border-color: var(--line);
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.scope-related {
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-soft);
+  font-size: 0.78rem;
+}
+
+.scope-related p {
+  margin: 0.25rem 0 0;
+  color: var(--text-muted);
+}
+
+.answer-text code {
+  overflow-wrap: break-word;
+  word-break: normal;
+  hyphens: none;
+}
+
+.composer-shortcut {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+/* Content-aware Service Details metrics & single-row hero detected properties. */
+.detail-metrics {
+  grid-template-columns:
+    minmax(7.5rem, auto)
+    minmax(6.5rem, 0.75fr)
+    minmax(7.5rem, 0.9fr)
+    minmax(7.5rem, 0.95fr)
+    minmax(11rem, 1.35fr);
+}
+
+.detail-metrics strong {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.35;
+}
+
+.detected-properties--hero {
+  max-width: none;
+}
+
+.detected-properties--hero > div {
+  flex: 0 1 auto;
+  min-width: 7.5rem;
+  max-width: none;
+}
+
+/* Content-aware Settings overview strip without ellipsis truncation. */
+.settings-overview {
+  grid-template-columns:
+    minmax(11.5rem, 1.35fr)
+    minmax(8rem, 0.85fr)
+    minmax(9.5rem, 1fr)
+    minmax(11.5rem, 1.25fr);
+}
+
+.settings-overview strong {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.35;
+}
+
+.form-detection-hint {
+  margin-top: 0.25rem;
+}
+
+/* ── Responsive Adjustments ────────────────────────────────────────────── */
+
+@media (max-width: 1000px) {
+  .chat-layout {
+    grid-template-columns: 256px minmax(0, 1fr);
+  }
+
+  .detail-metrics,
+  .settings-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .login__spread {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 29rem;
+    gap: 1.75rem;
+  }
+
+  .telemetry-matrix {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  /* Group headers wrap cleanly onto two rows so badges & actions never collide or clip. */
+  .group-node__header {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.45rem;
+    padding: 0.65rem 0.75rem;
+  }
+
+  .group-node__counts,
+  .group-node__actions {
+    flex-wrap: wrap;
+    padding-left: 1.25rem;
+  }
+
+  .group-node__body {
+    padding: 0.55rem 0.55rem 0.65rem 0.75rem;
+  }
+
+  /* Collapsible mobile chat scope panel keeps conversation immediately above the fold. */
+  .mobile-panel-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.85rem;
+    height: 1.85rem;
+    padding: 0;
+    border: 1px solid var(--line-frame);
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    background: var(--panel-soft);
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+
+  .service-selector:not(.service-selector--mobile-open) .selector-heading {
+    border-bottom: 0;
+  }
+
+  .service-selector:not(.service-selector--mobile-open) > :not(.selector-heading) {
+    display: none;
+  }
+
+  /* Contain Mermaid diagrams inside narrow mobile answer panels with smooth horizontal scroll. */
+  .mermaid-host {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .mermaid-host svg {
+    min-width: 420px;
+  }
+
+  .detail-metrics,
+  .settings-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-heading,
+  .chat-heading,
+  .detail-hero,
+  .catalog-summary,
+  .detail-metrics,
+  .settings-overview,
+  .service-card,
+  .service-card__body,
+  .group-node__body,
+  .architecture-card,
+  .fact-card,
+  .chat-question,
+  .answer-panel,
+  .evidence-card,
+  .tufte-footnote-card,
+  .login__dossier,
+  .login__card,
+  .progress-track span,
+  .mermaid-host svg,
+  .mermaid-host .flowchart-link.is-selected,
+  .odometer__digit--rolling,
+  .odometer__slot--rolling::before,
+  .telemetry-matrix__sq--running {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -8,6 +8,8 @@ import ChatReply from '@/components/ChatReply.vue'
 import ChatSessionList from '@/components/ChatSessionList.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import ChatScopePicker from '@/components/ChatScopePicker.vue'
+import OdometerNumber from '@/components/OdometerNumber.vue'
+import TelemetryPulseGraphic from '@/components/TelemetryPulseGraphic.vue'
 import { useI18n } from '@/i18n'
 
 const props = defineProps<{ sessionId?: string }>()
@@ -29,6 +31,7 @@ const historyError = ref('')
 const archived = ref(false)
 const pendingQuestion = ref('')
 const revision = ref(0)
+const mobileScopeOpen = ref(false)
 let generation = 0
 const shareUrl = computed(() => loadedId.value
   ? new URL(router.resolve({ name: 'chat', params: { sessionId: loadedId.value } }).href, window.location.href).href
@@ -146,10 +149,25 @@ function errorMessage(error: unknown, fallback: string): string {
 
 <template>
   <section class="chat-layout" aria-labelledby="chat-title">
-    <aside class="service-selector" aria-labelledby="service-selection-title">
+    <aside
+      class="service-selector"
+      :class="{ 'service-selector--mobile-open': mobileScopeOpen }"
+      aria-labelledby="service-selection-title"
+    >
       <div class="selector-heading">
         <h2 id="service-selection-title">{{ t('chat.selectServices') }}</h2>
-        <span class="count-pill">{{ selectedServiceIds.length }}</span>
+        <div class="selector-heading__right">
+          <span class="count-pill"><OdometerNumber :value="selectedServiceIds.length" /></span>
+          <button
+            type="button"
+            class="mobile-panel-toggle"
+            :aria-expanded="mobileScopeOpen"
+            :aria-label="t('chat.selectServices')"
+            @click="mobileScopeOpen = !mobileScopeOpen"
+          >
+            <span aria-hidden="true">{{ mobileScopeOpen ? '▴' : '▾' }}</span>
+          </button>
+        </div>
       </div>
 
       <div v-if="loadingServices" class="selector-state" role="status">
@@ -205,7 +223,7 @@ function errorMessage(error: unknown, fallback: string): string {
       </div>
 
       <div v-if="submitting" class="answer-loading" role="status">
-        <span class="answer-loading__orb" aria-hidden="true"></span>
+        <TelemetryPulseGraphic variant="thinking" />
         <div>
           <strong>{{ t('chat.reviewingKnowledge') }}</strong>
           <span>{{ t('chat.searchingScope', { count: selectedServiceIds.length }) }}</span>

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { authenticated, signOut } from '@/auth/session'
 import GlobalFactSearch from '@/components/GlobalFactSearch.vue'
+import ScrollProgressRail from '@/components/ScrollProgressRail.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import { useI18n } from '@/i18n'
 
@@ -31,6 +32,7 @@ async function leave() {
 <template>
   <a class="skip-link" href="#main-content">{{ t('app.skipToContent') }}</a>
   <div class="app-shell">
+    <ScrollProgressRail v-if="showShell" />
     <header v-if="showShell" class="app-header">
       <RouterLink class="brand" to="/chat" :aria-label="t('app.brandAria')">
         <span class="brand-mark" aria-hidden="true">
@@ -42,8 +44,18 @@ async function leave() {
       </RouterLink>
 
       <nav :aria-label="t('app.primaryNavigation')">
-        <RouterLink to="/chat">{{ t('app.chat') }}</RouterLink>
-        <RouterLink to="/services">{{ t('app.services') }}</RouterLink>
+        <RouterLink
+          to="/chat"
+          :class="{ 'router-link-active': route.path?.startsWith('/chat') }"
+        >
+          {{ t('app.chat') }}
+        </RouterLink>
+        <RouterLink
+          to="/services"
+          :class="{ 'router-link-active': route.path?.startsWith('/services') }"
+        >
+          {{ t('app.services') }}
+        </RouterLink>
         <RouterLink to="/map">{{ t('map.nav') }}</RouterLink>
       </nav>
 

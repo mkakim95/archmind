@@ -59,7 +59,7 @@ function monogram(name: string): string {
         <button class="text-button" type="button" @click="tree!.editGroup(node.group)">
           {{ t('groups.rename') }}
         </button>
-        <button class="text-button" type="button" @click="tree!.deleteGroup(node.group)">
+        <button class="text-button text-button--danger" type="button" @click="tree!.deleteGroup(node.group)">
           {{ t('groups.delete') }}
         </button>
       </span>

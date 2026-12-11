@@ -157,6 +157,7 @@ function normalizedProjectId(): number | null {
           v-model="draft.indexedBranch"
           name="indexedBranch"
           autocomplete="off"
+          placeholder="main"
           maxlength="255"
           :aria-invalid="Boolean(fieldError('indexedBranch'))"
           :aria-describedby="fieldError('indexedBranch') ? 'service-branch-error' : undefined"

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import GroupForm from '@/components/GroupForm.vue'
 import IndexingFailureDialog from '@/components/IndexingFailureDialog.vue'
+import OdometerNumber from '@/components/OdometerNumber.vue'
 import ServiceCard from '@/components/ServiceCard.vue'
 import ServiceForm from '@/components/ServiceForm.vue'
 import ServiceGroupNode from '@/components/ServiceGroupNode.vue'
@@ -469,6 +470,14 @@ function clearGroupFormError() {
   groupFieldErrors.value = {}
 }
 
+function matrixSquareClass(service: CatalogService): string {
+  if (!service.active) return 'telemetry-matrix__sq--inactive'
+  if (ACTIVE_INDEXING_STATUSES.has(service.lastIndexingStatus)) return 'telemetry-matrix__sq--running'
+  if (service.lastIndexingStatus === 'FAILED') return 'telemetry-matrix__sq--failed'
+  if (service.lastIndexingStatus === 'SUCCEEDED') return 'telemetry-matrix__sq--ready'
+  return ''
+}
+
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
 }
@@ -495,16 +504,28 @@ function errorMessage(error: unknown, fallback: string): string {
 
     <div class="catalog-summary" :aria-label="t('services.summaryAria')">
       <div>
-        <strong>{{ services.length }}</strong>
+        <strong><OdometerNumber :value="services.length" /></strong>
         <span>{{ t('services.total') }}</span>
       </div>
       <div>
-        <strong>{{ groups.length }}</strong>
+        <strong><OdometerNumber :value="groups.length" /></strong>
         <span>{{ t('groups.total') }}</span>
       </div>
       <div>
-        <strong>{{ activeCount }}</strong>
+        <strong><OdometerNumber :value="activeCount" /></strong>
         <span>{{ t('services.activeInChat') }}</span>
+      </div>
+      <div v-if="services.length" class="telemetry-matrix" aria-hidden="true">
+        <span class="telemetry-matrix__label">{{ t('details.indexingStatus') }}</span>
+        <div class="telemetry-matrix__squares">
+          <span
+            v-for="service in services.slice(0, 48)"
+            :key="service.id"
+            class="telemetry-matrix__sq"
+            :class="matrixSquareClass(service)"
+            :title="`${service.name} · ${service.lastIndexingStatus}`"
+          ></span>
+        </div>
       </div>
       <button class="text-button" type="button" :disabled="loading" @click="load">
         {{ t('services.refreshCatalog') }}

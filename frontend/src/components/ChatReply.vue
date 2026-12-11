@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import type { ConversationMessage } from '@/api/types'
+import type { ConversationMessage, Evidence } from '@/api/types'
 import { useI18n } from '@/i18n'
+import { confidenceLabel, lineRange, shortSha } from '@/lib/format'
 import { pathAvailabilityMessageKey, projectionAvailabilityMessageKey } from '@/lib/projectionAvailability'
 import RefusalDetails from './RefusalDetails.vue'
 import CopyButton from './CopyButton.vue'
@@ -12,6 +13,14 @@ import MermaidDiagram from './MermaidDiagram.vue'
 
 const props = defineProps<{ message: ConversationMessage }>()
 const { t } = useI18n()
+const panelRef = ref<HTMLElement | null>(null)
+const hoveredCitation = ref<{
+  rank: number
+  evidence: Evidence
+  left: number
+  top: number
+} | null>(null)
+
 const availability = computed(() => pathAvailabilityMessageKey(props.message.pathAvailability)
   || projectionAvailabilityMessageKey(props.message.projectionAvailability))
 const display = computed(() => {
@@ -21,6 +30,7 @@ const display = computed(() => {
   return m.details?.passages?.length ? m.details.passages : [{ text: m.content, evidenceIds: [] }]
 })
 const ranks = computed(() => new Map(props.message.evidence.map((e, i) => [e.id, i + 1])))
+const evidenceById = computed(() => new Map(props.message.evidence.map(e => [e.id, e])))
 const html = computed(() => display.value.map(passage => {
   // No links, attributes, media or active HTML from model output. Only the
   // validated passage metadata below can create a clickable reference.
@@ -41,6 +51,7 @@ const html = computed(() => display.value.map(passage => {
     button.type = 'button'
     button.className = 'chat-footnote'
     button.dataset.target = 'source-' + props.message.id + '-' + id
+    button.dataset.evidenceId = id
     button.textContent = '[' + rank + ']'
     button.setAttribute('aria-label', t('chat.showSource', { number: rank }))
     target.append(' ', button)
@@ -52,23 +63,71 @@ const copyText = computed(() => display.value.map(p =>
 ).join('\n\n'))
 function follow(event: MouseEvent) {
   const id = (event.target as HTMLElement).closest<HTMLButtonElement>('button.chat-footnote')?.dataset.target
-  if (id) document.getElementById(id)?.focus()
+  if (id) {
+    hoveredCitation.value = null
+    document.getElementById(id)?.focus()
+  }
+}
+function showPreview(event: Event) {
+  const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('button.chat-footnote')
+  if (!btn || !panelRef.value) return
+  const evidenceId = btn.dataset.evidenceId
+  if (!evidenceId) return
+  const evidence = evidenceById.value.get(evidenceId)
+  const rank = ranks.value.get(evidenceId)
+  if (!evidence || !rank) return
+  const panelRect = panelRef.value.getBoundingClientRect()
+  const btnRect = btn.getBoundingClientRect()
+  const rawLeft = btnRect.left - panelRect.left + btnRect.width / 2
+  const clampedLeft = Math.min(Math.max(rawLeft, 160), Math.max(160, panelRect.width - 160))
+  const top = btnRect.top - panelRect.top
+  hoveredCitation.value = { rank, evidence, left: clampedLeft, top }
+}
+function hidePreview(event: Event) {
+  const related = (event as MouseEvent | FocusEvent).relatedTarget as HTMLElement | null
+  if (related?.closest?.('button.chat-footnote')) return
+  hoveredCitation.value = null
 }
 </script>
 <template>
-  <article class="answer-panel">
+  <article ref="panelRef" class="answer-panel">
     <header class="answer-panel__header">
       <h2>{{ t('chat.answer') }}</h2>
       <div class="answer-badges">
         <span class="mode-badge">{{ message.mode === 'DIRECT' ? t('chat.directFact') : t('chat.groundedExplanation') }}</span>
         <span v-if="message.status === 'INSUFFICIENT_DATA'" class="mode-badge mode-badge--warning">{{ t('chat.insufficientDataBadge') }}</span>
+        <CopyButton :label="t('chat.copyAnswer')" :text="copyText" />
       </div>
     </header>
-    <div class="answer-text chat-markdown" :class="{ 'answer-text--refusal': message.status === 'INSUFFICIENT_DATA' }"
-      @click="follow" v-html="html"></div>
+    <div
+      class="answer-text chat-markdown"
+      :class="{ 'answer-text--refusal': message.status === 'INSUFFICIENT_DATA' }"
+      @click="follow"
+      @mouseover="showPreview"
+      @mouseout="hidePreview"
+      @focusin="showPreview"
+      @focusout="hidePreview"
+      v-html="html"
+    ></div>
+    <div
+      v-if="hoveredCitation"
+      class="tufte-footnote-card"
+      role="tooltip"
+      :style="{ left: `${hoveredCitation.left}px`, top: `${hoveredCitation.top}px` }"
+    >
+      <div class="tufte-footnote-card__head">
+        <span class="tufte-footnote-card__badge">#{{ hoveredCitation.rank }}</span>
+        <span class="tufte-footnote-card__repo">{{ hoveredCitation.evidence.repository }}</span>
+      </div>
+      <code class="tufte-footnote-card__path">{{ hoveredCitation.evidence.filePath }}</code>
+      <div class="tufte-footnote-card__meta">
+        <span>{{ lineRange(hoveredCitation.evidence.startLine, hoveredCitation.evidence.endLine) }}</span>
+        <span>{{ shortSha(hoveredCitation.evidence.commitSha) }}</span>
+        <span>{{ confidenceLabel(hoveredCitation.evidence.confidence) }}</span>
+      </div>
+    </div>
     <RefusalDetails v-if="message.status === 'INSUFFICIENT_DATA' && message.details?.diagnostics"
       :diagnostics="message.details.diagnostics" :availability="availability" />
-    <CopyButton :label="t('chat.copyAnswer')" :text="copyText" />
     <EvidenceList :evidence="message.evidence" :anchor-prefix="'source-' + message.id" />
     <MermaidDiagram v-if="message.details?.diagram" :diagram="message.details.diagram" />
   </article>

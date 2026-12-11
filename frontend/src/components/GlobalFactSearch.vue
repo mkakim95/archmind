@@ -106,7 +106,7 @@ function step(event: KeyboardEvent, direction: number) {
     @keydown.down="step($event, 1)" @keydown.up="step($event, -1)">
     <header class="fact-search__head">
       <h2 id="fact-search-title">{{ t('facts.title') }}</h2>
-      <button type="button" class="button button--ghost" :aria-label="t('facts.close')" @click="close">×</button>
+      <button type="button" class="icon-button" :aria-label="t('facts.close')" @click="close">×</button>
     </header>
     <input ref="input" v-model="query" type="search" maxlength="256" autocomplete="off"
       :aria-label="t('facts.title')" :placeholder="t('facts.prompt')" @keydown.enter.prevent="openFirst">
@@ -137,22 +137,28 @@ function step(event: KeyboardEvent, direction: number) {
 </template>
 
 <style scoped>
-.fact-search-trigger { gap: .45rem; }
-kbd { font: .72rem var(--font-mono); color: var(--text-muted); }
-.fact-search { box-sizing: border-box; width: min(38rem, calc(100% - 2rem)); max-height: 76vh;
-  margin: min(12vh, 6rem) auto auto; padding: 1.1rem; border: 1px solid var(--line-strong);
-  border-radius: var(--radius-lg); color: var(--text); background: var(--panel); box-shadow: var(--shadow-lg); }
+.fact-search-trigger { gap: .5rem; min-height: 2.1rem; padding: .35rem .7rem; border: 1px solid var(--line-frame); background: var(--panel); color: var(--text); white-space: nowrap; }
+.fact-search-trigger:not(:disabled):hover { border-color: var(--ink); background: var(--ink); color: var(--ink-inv); }
+.fact-search-trigger:not(:disabled):hover kbd { border-color: color-mix(in srgb, var(--ink-inv) 40%, transparent); color: var(--ink-inv); background: transparent; }
+kbd { display: inline-flex; align-items: center; padding: .12rem .36rem; border: 1px solid var(--line); border-radius: 3px; font: .68rem var(--font-mono); color: var(--text-muted); background: var(--panel-soft); white-space: nowrap; line-height: 1.1; }
+.fact-search { position: fixed; inset: min(12vh, 6rem) 0 auto 0; box-sizing: border-box; width: min(38rem, calc(100% - 2rem)); max-height: 76vh;
+  margin: 0 auto; padding: 1.25rem; border: 1.5px solid var(--line-frame);
+  border-radius: var(--radius); color: var(--text); background: var(--panel); box-shadow: 8px 8px 0 var(--editorial-shadow-strong), var(--shadow-lg); }
 .fact-search::backdrop { background: var(--overlay); }
 .fact-search__head, .fact-search__pages, .fact-search__hits li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-.fact-search h2 { font-size: 1.1rem; margin: 0; }
-.fact-search input { width: 100%; margin-top: .75rem; padding: .7rem; font: inherit; border: 1px solid var(--line-strong);
-  color: var(--text); background: var(--bg-raised); border-radius: var(--radius); }
-.fact-search p, .fact-hit small, .fact-hit span { font-size: .85rem; color: var(--text-muted); }
-.fact-search__hits { list-style: none; margin: .7rem 0 0; padding: 0; }
+.fact-search h2 { font-family: var(--font-serif); font-size: 1.38rem; font-weight: 500; margin: 0; }
+.fact-search input { width: 100%; margin-top: .75rem; padding: .72rem .8rem; font: inherit; border: 1.5px solid var(--line-frame);
+  color: var(--text); background: var(--bg-raised); border-radius: var(--radius-sm); }
+.fact-search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.fact-search input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.fact-search p, .fact-hit small, .fact-hit span { font-size: .83rem; color: var(--text-muted); }
+.fact-hit small { font-family: var(--font-mono); font-size: .71rem; letter-spacing: .04em; text-transform: uppercase; }
+.fact-search__hits { list-style: none; margin: .8rem 0 0; padding: 0; }
 .fact-search__hits li { border-top: 1px solid var(--line); }
-.fact-search__hits li > a:last-child:not(.fact-hit) { flex-shrink: 0; font-size: .8rem; }
-.fact-hit { display: grid; gap: .15rem; flex: 1; min-width: 0; padding: .65rem .3rem; text-decoration: none; color: var(--text); overflow-wrap: anywhere; }
-.fact-hit:hover, .fact-hit:focus-visible { background: var(--accent-soft); }
+.fact-search__hits li > a:last-child:not(.fact-hit) { flex-shrink: 0; font-family: var(--font-mono); font-size: .75rem; color: var(--accent); text-decoration: none; }
+.fact-search__hits li > a:last-child:not(.fact-hit):hover { text-decoration: underline; }
+.fact-hit { display: grid; gap: .18rem; flex: 1; min-width: 0; padding: .7rem .45rem; border-radius: var(--radius-sm); text-decoration: none; color: var(--text); overflow-wrap: anywhere; transition: background var(--transition), transform var(--transition); }
+.fact-hit:hover, .fact-hit:focus-visible { background: var(--accent-soft); transform: translateX(3px); }
 .fact-search__pages { justify-content: flex-end; margin-top: .5rem; }
 @media (max-width: 480px) { .fact-search-trigger span { display: none; } }
 @media (max-width: 700px) { .fact-search-trigger kbd { display: none; } }

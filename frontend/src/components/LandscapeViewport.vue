@@ -101,17 +101,31 @@ async function save(format: DiagramFormat) {
       <slot />
     </div>
   </div>
+  <div class="map-legend" aria-hidden="true">
+    <span class="map-legend__item"><i class="map-legend__swatch map-legend__swatch--service"></i>Service</span>
+    <span class="map-legend__item"><i class="map-legend__swatch map-legend__swatch--endpoint"></i>API</span>
+    <span class="map-legend__item"><i class="map-legend__swatch map-legend__swatch--channel"></i>Event / Topic</span>
+    <span class="map-legend__item"><i class="map-legend__swatch map-legend__swatch--datastore"></i>Data Store</span>
+  </div>
 </template>
 
 <style scoped>
 .map-tools, .map-tools > div { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
 .map-tools { justify-content: space-between; gap: .75rem; margin: .65rem 0; }
-.map-tools output, .map-tools span { font-size: .8rem; color: var(--text-soft); }
-.map-tools button { padding: .35rem .65rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); cursor: pointer; }
-.map-tools button:disabled { opacity: .5; cursor: default; }
-.map-viewport { overflow: hidden; touch-action: none; user-select: none; cursor: grab; height: clamp(22rem, 58vh, 52rem); border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.map-tools output, .map-tools span { font-family: var(--font-mono); font-size: .74rem; color: var(--text-muted); letter-spacing: .04em; text-transform: uppercase; }
+.map-tools button { padding: .35rem .65rem; border: 1px solid var(--line-frame); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font-family: var(--font-mono); font-size: .76rem; cursor: pointer; transition: background var(--transition), color var(--transition), border-color var(--transition); }
+.map-tools button:not(:disabled):hover { background: var(--ink); color: var(--ink-inv); border-color: var(--ink); }
+.map-tools button:disabled { opacity: .45; cursor: default; }
+.map-viewport { overflow: hidden; touch-action: none; user-select: none; cursor: grab; height: clamp(19rem, 48vh, 42rem); border: 1.5px solid var(--line-frame); border-radius: var(--radius); background-color: var(--panel); background-image: radial-gradient(color-mix(in srgb, var(--ink) 8%, transparent) 0.7px, transparent 0.7px); background-size: 20px 20px; }
 .map-viewport:active { cursor: grabbing; }
 .map-stage, .map-stage :deep(.mermaid-canvas), .map-stage :deep(.mermaid-host) { height: 100%; }
-.map-stage :deep(.mermaid-host) { padding: .75rem; border: none; overflow: visible; background: transparent; }
+.map-stage :deep(.mermaid-host) { padding: .75rem; border: none; overflow: visible; background: transparent; background-image: none; }
 .map-stage :deep(.mermaid-host svg) { width: 100%; height: 100%; max-width: none !important; min-width: 0; }
+.map-legend { display: flex; flex-wrap: wrap; gap: .6rem 1.1rem; align-items: center; margin-top: .65rem; color: var(--text-muted); font-family: var(--font-mono); font-size: .7rem; letter-spacing: .04em; text-transform: uppercase; }
+.map-legend__item { display: inline-flex; align-items: center; gap: .38rem; }
+.map-legend__swatch { display: inline-block; width: .72rem; height: .72rem; border: 1.5px solid; border-radius: 2px; }
+.map-legend__swatch--service { background: var(--diagram-service-bg); border-color: var(--diagram-service-line); }
+.map-legend__swatch--endpoint { background: var(--diagram-endpoint-bg); border-color: var(--diagram-endpoint-line); border-radius: 999px; }
+.map-legend__swatch--channel { background: var(--diagram-channel-bg); border-color: var(--diagram-channel-line); transform: rotate(45deg) scale(0.82); }
+.map-legend__swatch--datastore { background: var(--diagram-datastore-bg); border-color: var(--diagram-datastore-line); }
 </style>

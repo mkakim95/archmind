@@ -23,6 +23,7 @@ const catalogError = ref('')
 const loading = ref(false)
 const error = ref('')
 const revision = ref(0)
+const mobileFiltersOpen = ref(false)
 const diagram = shallowRef<VerifiedDiagram | null>(null)
 const availability = computed(() => projectionAvailabilityMessageKey(diagram.value?.projectionAvailability))
 const members = computed(() => {
@@ -85,7 +86,16 @@ watch([selected, layer, focus, depth, revision], async (_, __, onCleanup) => {
     </p>
     <p v-else-if="!services.length">{{ t('chat.noActiveServices') }}</p>
     <div v-else class="landscape-layout">
-      <aside class="map-filters">
+      <aside class="map-filters" :class="{ 'map-filters--mobile-open': mobileFiltersOpen }">
+        <button
+          type="button"
+          class="map-filters__mobile-toggle"
+          :aria-expanded="mobileFiltersOpen"
+          @click="mobileFiltersOpen = !mobileFiltersOpen"
+        >
+          <span>{{ t('map.scope') }} · {{ selected.length }}</span>
+          <span aria-hidden="true">{{ mobileFiltersOpen ? '▴' : '▾' }}</span>
+        </button>
         <label>{{ t('map.group') }}
           <select v-model="groupId" name="group">
             <option value="">{{ t('map.allGroups') }}</option>
@@ -142,19 +152,31 @@ watch([selected, layer, focus, depth, revision], async (_, __, onCleanup) => {
 
 <style scoped>
 .landscape h1 { margin: 0 0 1.5rem; }
-.landscape-layout { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
-.map-filters, .map-panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; }
-.map-filters { display: grid; gap: 1rem; }
-.map-filters > label { display: grid; gap: .4rem; font-weight: 600; }
-.map-filters select { min-width: 0; width: 100%; }
+.landscape-layout { display: grid; grid-template-columns: minmax(13rem, 17rem) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+.map-filters, .map-panel { background: var(--panel); border: 1.5px solid var(--line-frame); border-radius: var(--radius); padding: 1.15rem; }
+.map-filters { display: grid; gap: 1.05rem; }
+.map-filters > label { display: grid; gap: .4rem; font-family: var(--font-mono); font-size: .72rem; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--text-muted); }
+.map-filters select { min-width: 0; width: 100%; padding: .5rem .6rem; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg-raised); color: var(--text); font-family: var(--font-sans); font-size: .88rem; }
 .map-filters fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-.map-filters legend { font-weight: 600; padding: 0; }
-.scope-actions, .map-layers { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
-.scope-list { display: grid; gap: .4rem; max-height: 16rem; overflow: auto; }
-.scope-list label { display: flex; align-items: baseline; gap: .4rem; overflow-wrap: anywhere; }
-.scope-list input { width: auto; flex: none; }
-.map-filters small { color: var(--text-muted); }
+.map-filters legend { font-family: var(--font-mono); font-size: .72rem; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--text-muted); padding: 0; }
+.scope-actions, .map-layers { display: flex; flex-wrap: wrap; gap: .45rem; margin: .5rem 0; }
+.scope-list { display: grid; gap: .38rem; max-height: 16rem; overflow: auto; }
+.scope-list label { display: flex; align-items: baseline; gap: .45rem; overflow-wrap: anywhere; font-size: .88rem; cursor: pointer; }
+.scope-list input { width: auto; flex: none; accent-color: var(--accent); }
+.map-filters small { color: var(--text-muted); font-size: .78rem; line-height: 1.45; }
 .map-layers { margin: 0 0 1rem; }
-.map-layers [aria-pressed=true] { background: var(--accent); color: var(--accent-ink); }
-@media (max-width: 760px) { .landscape-layout { grid-template-columns: minmax(0, 1fr); } }
+.map-layers [aria-pressed=true] { border-color: var(--ink); background: var(--ink); color: var(--ink-inv); }
+.map-layers [aria-pressed=true]:hover { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.map-filters__mobile-toggle { display: none; }
+@media (max-width: 760px) {
+  .landscape-layout { grid-template-columns: minmax(0, 1fr); }
+  .map-filters__mobile-toggle {
+    display: flex; align-items: center; justify-content: space-between; width: 100%;
+    padding: .35rem .25rem; border: 0; background: transparent; color: var(--text);
+    font-family: var(--font-mono); font-size: .78rem; font-weight: 600; letter-spacing: .06em;
+    text-transform: uppercase; cursor: pointer;
+  }
+  .map-filters:not(.map-filters--mobile-open) > :not(.map-filters__mobile-toggle) { display: none; }
+  .map-layers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 </style>

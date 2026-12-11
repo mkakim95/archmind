@@ -20,6 +20,7 @@ import type { SummaryPreview } from '@/components/ArchitectureSummaryCard.vue'
 import DetectedProperties from '@/components/DetectedProperties.vue'
 import IndexingFailureDialog from '@/components/IndexingFailureDialog.vue'
 import IndexingProgressBar from '@/components/IndexingProgressBar.vue'
+import OdometerNumber from '@/components/OdometerNumber.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { loadArchitectureFacts } from '@/composables/architectureFacts'
 import { useBoundedPoll } from '@/composables/useBoundedPoll'
@@ -725,7 +726,7 @@ function errorMessage(error: unknown, fallback: string): string {
       <section class="job-history" aria-labelledby="job-history-title">
         <div class="section-heading section-heading--compact">
           <h2 id="job-history-title">{{ t('details.recentJobs') }}</h2>
-          <span class="count-pill">{{ jobs.length }}</span>
+          <span class="count-pill"><OdometerNumber :value="jobs.length" /></span>
         </div>
 
         <div v-if="!jobs.length" class="job-history__empty">{{ t('details.noJobs') }}</div>
