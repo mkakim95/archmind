@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { searchFacts, type IndexedFact } from '@/api/facts'
+import { signedInAs } from '@/auth/session'
 import { useI18n } from '@/i18n'
 import { factLabel } from '@/lib/factLabels'
 import { isSafeHttpUrl } from '@/lib/format'
@@ -19,6 +20,13 @@ const busy = ref(false)
 const failed = ref(false)
 const more = ref(false)
 const retry = ref(0)
+let focusResult: string | undefined
+interface SearchPosition {
+  username: string | null
+  query: string
+  offset: number
+  factId: string
+}
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
 
 function open() {
@@ -27,14 +35,30 @@ function open() {
   input.value?.focus()
 }
 
-function close() {
+function dismiss() {
+  if (window.history.state?.factSearch) {
+    window.history.replaceState({ ...window.history.state, factSearch: null }, '')
+  }
   dialog.value?.close()
 }
 
 function reset() {
+  if (dialog.value?.open) return
   opened.value = false
   query.value = ''
   offset.value = 0
+  focusResult = undefined
+}
+
+function syncWithRoute() {
+  dialog.value?.close()
+  reset()
+  const saved: SearchPosition | undefined = window.history.state?.factSearch
+  if (!saved || saved.username !== signedInAs.value) return
+  query.value = saved.query
+  offset.value = saved.offset
+  focusResult = saved.factId
+  open()
 }
 
 function shortcutPressed(event: KeyboardEvent) {
@@ -44,9 +68,12 @@ function shortcutPressed(event: KeyboardEvent) {
   }
 }
 
-onMounted(() => window.addEventListener('keydown', shortcutPressed))
+onMounted(() => {
+  window.addEventListener('keydown', shortcutPressed)
+  syncWithRoute()
+})
 onBeforeUnmount(() => window.removeEventListener('keydown', shortcutPressed))
-watch(() => route.fullPath, close)
+watch(() => route.fullPath, syncWithRoute)
 watch(query, () => { offset.value = 0 }, { flush: 'sync' })
 watch([opened, query, offset, retry], ([visible, raw, start], _, onCleanup) => {
   items.value = []
@@ -69,6 +96,13 @@ watch([opened, query, offset, retry], ([visible, raw, start], _, onCleanup) => {
     } finally {
       if (!controller.signal.aborted) busy.value = false
     }
+    if (focusResult && !controller.signal.aborted && !failed.value) {
+      await nextTick()
+      if (controller.signal.aborted) return
+      const links = dialog.value?.querySelectorAll<HTMLAnchorElement>('.fact-hit') ?? []
+      Array.from(links).find(link => link.dataset.factId === focusResult)?.focus()
+      focusResult = undefined
+    }
   }, 150)
   onCleanup(() => { window.clearTimeout(timer); controller.abort() })
 })
@@ -77,10 +111,23 @@ function card(fact: IndexedFact) {
   return fact.kind === 'SERVICE' ? `/services/${fact.serviceId}` : `/facts/${fact.id}`
 }
 
+function rememberHit(fact: IndexedFact, event?: MouseEvent) {
+  if (event && (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)) return
+  if (card(fact) === route.fullPath) {
+    dismiss()
+    return
+  }
+  const factSearch: SearchPosition = {
+    username: signedInAs.value, query: query.value, offset: offset.value, factId: fact.id,
+  }
+  window.history.replaceState({ ...window.history.state, factSearch }, '')
+}
+
 function openFirst() {
-  if (items.value[0]) {
-    void router.push(card(items.value[0]))
-    close()
+  const first = items.value[0]
+  if (first) {
+    rememberHit(first)
+    void router.push(card(first))
   }
 }
 
@@ -102,11 +149,11 @@ function step(event: KeyboardEvent, direction: number) {
     </svg>
     <span>{{ t('facts.search') }}</span><kbd>{{ shortcut }}</kbd>
   </button>
-  <dialog ref="dialog" class="fact-search" aria-labelledby="fact-search-title" @close="reset" @keydown.esc.stop.prevent="close"
+  <dialog ref="dialog" class="fact-search" aria-labelledby="fact-search-title" @close="reset" @cancel.prevent="dismiss" @keydown.esc.stop.prevent="dismiss"
     @keydown.down="step($event, 1)" @keydown.up="step($event, -1)">
     <header class="fact-search__head">
       <h2 id="fact-search-title">{{ t('facts.title') }}</h2>
-      <button type="button" class="icon-button" :aria-label="t('facts.close')" @click="close">×</button>
+      <button type="button" class="icon-button" :aria-label="t('facts.close')" @click="dismiss">×</button>
     </header>
     <input ref="input" v-model="query" type="search" maxlength="256" autocomplete="off"
       :aria-label="t('facts.title')" :placeholder="t('facts.prompt')" @keydown.enter.prevent="openFirst">
@@ -118,7 +165,7 @@ function step(event: KeyboardEvent, direction: number) {
     <p v-else-if="!items.length" role="status">{{ t('facts.empty') }}</p>
     <ul v-else class="fact-search__hits">
       <li v-for="fact in items" :key="fact.id">
-        <RouterLink :to="card(fact)" class="fact-hit" @click="close">
+        <RouterLink :to="card(fact)" class="fact-hit" :data-fact-id="fact.id" @click.capture="rememberHit(fact, $event)">
           <small>{{ factLabel(fact.kind) }}<template v-if="fact.kind !== 'SERVICE'"> · {{ fact.serviceName }}</template></small>
           <strong>{{ fact.name }}</strong>
           <span v-if="fact.usages.length">{{ fact.usages.map(u => factLabel(u.role)).join(' · ') }}</span>

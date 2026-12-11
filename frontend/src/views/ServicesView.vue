@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
+import { signedInAs } from '@/auth/session'
 import GroupForm from '@/components/GroupForm.vue'
 import IndexingFailureDialog from '@/components/IndexingFailureDialog.vue'
 import OdometerNumber from '@/components/OdometerNumber.vue'
@@ -58,9 +60,20 @@ const pollingError = ref('')
 const notice = ref('')
 const reindexNoticeServiceId = ref('')
 const failureService = ref<CatalogService | null>(null)
-const expandedIds = ref(new Set<string>())
-const expandedGroupIds = ref(new Set<string>())
-const seenGroupIds = ref(new Set<string>())
+interface CatalogPosition {
+  username: string | null
+  status: CatalogIndexingStatus | null
+  expanded: string[]
+  expandedGroups: string[]
+  knownGroups: string[]
+  top: number
+}
+const previous: CatalogPosition | undefined = window.history.state?.catalogPosition
+const position = previous?.username === signedInAs.value ? previous : undefined
+const expandedIds = ref(new Set<string>(position?.expanded))
+const expandedGroupIds = ref(new Set<string>(position?.expandedGroups))
+const seenGroupIds = ref(new Set<string>(position?.knownGroups))
+let restoreTop = position?.top
 
 const ACTIVE_INDEXING_STATUSES: ReadonlySet<CatalogIndexingStatus> = new Set([
   'PENDING',
@@ -70,7 +83,7 @@ const ACTIVE_INDEXING_STATUSES: ReadonlySet<CatalogIndexingStatus> = new Set([
 const NOTICE_DURATION_MS = 5_000
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 const activeCount = computed(() => services.value.filter((service) => service.active).length)
-const statusFilter = ref<CatalogIndexingStatus | null>(null)
+const statusFilter = ref<CatalogIndexingStatus | null>(position?.status ?? null)
 const statusCounts = computed(() => {
   const counts = new Map<CatalogIndexingStatus, number>()
   for (const service of services.value) {
@@ -139,6 +152,17 @@ provide(serviceTreeKey, {
   },
 })
 
+onBeforeRouteLeave((_to, from) => {
+  // On a pop navigation the browser already points at the destination entry.
+  const entry = window.history.state
+  if (entry?.current !== from.fullPath) return
+  const catalogPosition: CatalogPosition = {
+    username: signedInAs.value, status: statusFilter.value,
+    expanded: [...expandedIds.value], expandedGroups: [...expandedGroupIds.value],
+    knownGroups: [...seenGroupIds.value], top: window.scrollY,
+  }
+  window.history.replaceState({ ...entry, catalogPosition }, '')
+})
 onMounted(load)
 onBeforeUnmount(clearNotice)
 watch(formOpen, async (open) => {
@@ -175,6 +199,12 @@ async function load() {
     loadError.value = errorMessage(error, t('services.loadError'))
   } finally {
     loading.value = false
+  }
+  if (restoreTop !== undefined && !loadError.value) {
+    const top = restoreTop
+    restoreTop = undefined
+    await nextTick()
+    if (window.history.state?.current === '/services') window.scrollTo(0, top)
   }
 }
 

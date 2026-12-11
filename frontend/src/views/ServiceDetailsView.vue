@@ -44,6 +44,12 @@ import {
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+function returnToCatalog(event: MouseEvent) {
+  if (window.history.state?.back !== '/services' || event.button !== 0 ||
+      event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  router.back()
+}
 const serviceId = computed(() => String(route.params.id ?? ''))
 const service = ref<CatalogService | null>(null)
 const allServices = ref<CatalogService[]>([])
@@ -479,7 +485,7 @@ function errorMessage(error: unknown, fallback: string): string {
 
 <template>
   <section class="page-section detail-page" aria-labelledby="service-detail-title">
-    <RouterLink class="back-link" to="/services">
+    <RouterLink class="back-link" to="/services" @click.capture="returnToCatalog">
       <span aria-hidden="true">←</span>
       {{ t('details.backToCatalog') }}
     </RouterLink>

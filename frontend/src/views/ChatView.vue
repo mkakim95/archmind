@@ -30,7 +30,22 @@ const loadedId = ref<string>()
 const loadingSession = ref(false)
 const historyError = ref('')
 const archived = ref(false)
-const pendingQuestion = ref('')
+const pendingQuestion = ref<ConversationMessage>()
+const transcript = computed(() => pendingQuestion.value ? [...messages.value, pendingQuestion.value] : messages.value)
+const serviceNames = computed(() => new Map(services.value.map(service => [service.id, service.name])))
+const mobileHistoryOpen = ref(false)
+const mobileHistoryHost = ref<HTMLElement>()
+const narrowScreen = ref(false)
+const mobileLayout = window.matchMedia?.('(max-width: 760px)')
+function syncLayout() {
+  narrowScreen.value = mobileLayout?.matches ?? false
+  if (!narrowScreen.value) mobileHistoryOpen.value = false
+}
+onMounted(() => {
+  syncLayout()
+  mobileLayout?.addEventListener('change', syncLayout)
+})
+onBeforeUnmount(() => mobileLayout?.removeEventListener('change', syncLayout))
 const revision = ref(0)
 const mobileScopeOpen = ref(false)
 const selector = ref<HTMLElement>()
@@ -82,7 +97,7 @@ async function openSession(id?: string) {
   question.value = draft?.question ?? ''
   const ids = draft?.serviceIds ?? []
   selectedServiceIds.value = loadingServices.value ? ids : activeSelection(ids)
-  pendingQuestion.value = ''
+  pendingQuestion.value = undefined
   archived.value = false
   submitting.value = false
   submitError.value = ''
@@ -106,6 +121,7 @@ async function openSession(id?: string) {
 }
 
 watch(() => props.sessionId, id => {
+  mobileHistoryOpen.value = false
   if (!id || id !== loadedId.value) void openSession(id)
 }, { immediate: true })
 onBeforeUnmount(() => { generation++ })
@@ -136,7 +152,7 @@ async function submitQuestion() {
   const submittedDraft = readChatDraft(submittedKey)
   const content = question.value.trim()
   const scope = [...selectedServiceIds.value]
-  pendingQuestion.value = content
+  pendingQuestion.value = { id: 'pending', role: 'USER', content, selectedServiceIds: scope, evidence: [] }
   try {
     const response = await askChat({
       sessionId: loadedId.value, question: content, serviceIds: scope, responseLocale: locale.value,
@@ -147,6 +163,7 @@ async function submitQuestion() {
     }
     revision.value++
     if (token !== generation) return
+    pendingQuestion.value = undefined
     messages.value.push(
       { id: response.messageId + '-question', role: 'USER', content, selectedServiceIds: scope, evidence: [] },
       { id: response.messageId, role: 'ASSISTANT', content: response.answer,
@@ -167,7 +184,7 @@ async function submitQuestion() {
   } finally {
     if (token === generation) {
       submitting.value = false
-      pendingQuestion.value = ''
+      pendingQuestion.value = undefined
     }
   }
 }
@@ -223,7 +240,9 @@ function errorMessage(error: unknown, fallback: string): string {
       <div class="selector-footer">
         <span>{{ t('chat.scopeHint') }}</span>
       </div>
-      <ChatSessionList :revision="revision" :current="loadedId" />
+      <Teleport defer :to="mobileHistoryHost" :disabled="!narrowScreen">
+        <ChatSessionList :revision="revision" :current="loadedId" />
+      </Teleport>
     </aside>
 
     <div class="chat-workspace">
@@ -233,6 +252,10 @@ function errorMessage(error: unknown, fallback: string): string {
           <p>{{ t('chat.description') }}</p>
         </div>
         <div class="chat-actions">
+          <button v-if="narrowScreen" type="button" class="button button--ghost" aria-controls="mobile-chat-history"
+            :aria-expanded="mobileHistoryOpen" @click="mobileHistoryOpen = !mobileHistoryOpen">
+            {{ t('chat.sessions') }}
+          </button>
           <CopyButton v-if="loadedId" :label="t('chat.share')" :text="shareUrl" />
           <button v-if="loadedId || props.sessionId" class="button button--ghost" type="button" @click="newConversation">
             {{ t('chat.newConversation') }}
@@ -240,28 +263,35 @@ function errorMessage(error: unknown, fallback: string): string {
         </div>
       </div>
 
+      <div id="mobile-chat-history" ref="mobileHistoryHost" v-show="narrowScreen && mobileHistoryOpen"></div>
       <p v-if="loadingSession" role="status">{{ t('chat.loadingSession') }}</p>
       <p v-if="historyError" class="error-banner" role="alert">{{ historyError }}
         <button class="text-button" @click="openSession(props.sessionId)">{{ t('common.tryAgain') }}</button>
       </p>
       <div class="chat-transcript">
-        <template v-for="message in messages" :key="message.id">
+        <template v-for="message in transcript" :key="message.id">
           <ChatReply v-if="message.role === 'ASSISTANT'" :message="message" />
           <article v-else class="chat-question">
             <strong>{{ message.role === 'USER' ? t('chat.you') : t('chat.system') }}</strong>
             <p>{{ message.content }}</p>
+            <template v-if="message.role === 'USER' && message.selectedServiceIds?.length">
+              <details v-if="message.selectedServiceIds.length > 3" class="question-scope">
+                <summary>{{ t('chat.questionScope') }} ({{ message.selectedServiceIds.length }})</summary>
+                {{ message.selectedServiceIds.map(id => serviceNames.get(id) ?? id).join(', ') }}
+              </details>
+              <small v-else class="question-scope">{{ t('chat.questionScope') }} ·
+                {{ message.selectedServiceIds.map(id => serviceNames.get(id) ?? id).join(', ') }}
+              </small>
+            </template>
           </article>
         </template>
-        <article v-if="pendingQuestion" class="chat-question">
-          <strong>{{ t('chat.you') }}</strong><p>{{ pendingQuestion }}</p>
-        </article>
       </div>
 
       <div v-if="submitting" class="answer-loading" role="status">
         <TelemetryPulseGraphic variant="thinking" />
         <div>
           <strong>{{ t('chat.reviewingKnowledge') }}</strong>
-          <span>{{ t('chat.searchingScope', { count: selectedServiceIds.length }) }}</span>
+          <span>{{ t('chat.searchingScope', { count: pendingQuestion?.selectedServiceIds.length ?? 0 }) }}</span>
         </div>
       </div>
 

@@ -4,7 +4,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import type { ConversationMessage, Evidence } from '@/api/types'
 import { useI18n } from '@/i18n'
-import { confidenceLabel, lineRange, shortSha } from '@/lib/format'
+import { confidenceLabel, isSafeHttpUrl, lineRange, shortSha } from '@/lib/format'
 import { pathAvailabilityMessageKey, projectionAvailabilityMessageKey } from '@/lib/projectionAvailability'
 import RefusalDetails from './RefusalDetails.vue'
 import CopyButton from './CopyButton.vue'
@@ -58,9 +58,21 @@ const html = computed(() => display.value.map(passage => {
   }
   return container.innerHTML
 }).join('\n'))
-const copyText = computed(() => display.value.map(p =>
-  [p.text, ...p.evidenceIds.flatMap(id => ranks.value.has(id) ? ['[' + ranks.value.get(id) + ']'] : [])].join(' ')
-).join('\n\n'))
+const copyText = computed(() => {
+  const cited = new Set(display.value.flatMap(passage => passage.evidenceIds))
+  const body = display.value.map(passage => [
+    passage.text,
+    ...passage.evidenceIds.filter(id => ranks.value.has(id)).map(id => `[${ranks.value.get(id)}]`),
+  ].join(' ')).join('\n\n')
+  const sources = props.message.evidence
+    .filter(source => cited.has(source.id))
+    .map(source => [
+      `[${ranks.value.get(source.id)}] ${source.repository} · ${source.filePath}`,
+      lineRange(source.startLine, source.endLine), source.commitSha,
+      isSafeHttpUrl(source.url) ? source.url : '',
+    ].filter(Boolean).join(' · '))
+  return sources.length ? `${body}\n\n${t('evidence.title')}\n${sources.join('\n')}` : body
+})
 function follow(event: MouseEvent) {
   const id = (event.target as HTMLElement).closest<HTMLButtonElement>('button.chat-footnote')?.dataset.target
   if (id) {

@@ -268,7 +268,11 @@ describe('ChatView', () => {
     await wrapper.findAll('button').find(b => b.text() === 'Copy session link')!.trigger('click')
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('#/chat/saved'))
     await wrapper.findAll('button').find(b => b.text() === 'Copy answer')!.trigger('click')
-    expect(writeText).toHaveBeenLastCalledWith(markdown + ' [1]')
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(markdown + ' [1]'))
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(evidence.url))
+    expect(wrapper.get('.chat-question').text()).toContain('Billing')
+    await wrapper.get('input[value=billing]').setValue(false)
+    expect(wrapper.get('.chat-question').text()).toContain('Billing')
     wrapper.unmount()
   })
 
