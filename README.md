@@ -54,6 +54,32 @@ To run the optional PostgreSQL regression test, point `FACT_TEST_DB_URL` (a JDBC
 `FACT_TEST_DB_USER` and `FACT_TEST_DB_PASSWORD` at an empty, migrated test database
 and run `./mvnw -Dtest=JdbcFactLookupIT test`. The test rolls back its fixtures.
 
+## Impact Analysis
+
+Open an endpoint, event, or table in a service's architecture inventory and select
+**Impact Analysis**. The report covers active catalog services. Its first screen lists
+each reachable service once. Expand a row to trace a path and open the source at its
+indexed commit. An endpoint starts with its callers, a topic with its subscribers,
+and a table with its readers and writers.
+
+A confirmed path has evidence for every transition. When the index shows that a
+service receives an event and makes a call, but cannot connect the handler to that
+call, the report marks the path as a candidate and identifies the gap. The search
+continues along that branch. A second confirmed path to the same service retains
+its own status. Topic subscriptions with a matching name and unknown cluster
+appear separately and do not extend the graph.
+
+Coverage lists the services checked and the reason for each omission. It describes
+the indexed revisions and supported analyzers. A separate notice identifies an
+interrupted traversal. Results and path pages refer to the same revision. Refresh
+the report after a revision change.
+
+Impact Analysis reads the stored projection independently of chat retrieval and
+`ARCHMIND_RETRIEVAL_PATHS_ENABLED`. Migration V35 retains the source fact IDs used
+to open a resource from its card. On upgrade the reconciliation worker republishes
+existing projections from indexed facts. Run the PostgreSQL regression with
+`./mvnw -Dtest=JdbcImpactAnalysisIT test` against the migrated test database above.
+
 ## Toolchain
 
 | Component | Pinned version |

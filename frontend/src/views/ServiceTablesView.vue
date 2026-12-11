@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import ArchitecturePage from '@/components/ArchitecturePage.vue'
+import ImpactAction from '@/components/ImpactAction.vue'
 import FactEvidence from '@/components/FactEvidence.vue'
 import MermaidCanvas from '@/components/MermaidCanvas.vue'
 import TableDefinitionPanel from '@/components/TableDefinitionPanel.vue'
@@ -53,6 +54,7 @@ function accessLabel(access: TableAccess): string {
           <span v-if="table.queries.length" class="count-pill">
             {{ t('architecture.queries', { count: table.queries.length }) }}
           </span>
+          <ImpactAction :service-id="serviceId" :fact-ids="[table.id]" />
         </div>
 
         <TableDefinitionPanel

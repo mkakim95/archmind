@@ -116,7 +116,7 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
             String resolverSetVersion) {
         return jdbc.sql("""
                         SELECT frontier.projection_content_hash,
-                               NOT EXISTS (
+                               frontier.resolver_set_version IS NOT DISTINCT FROM :resolverVersion AND NOT EXISTS (
                                    SELECT 1
                                    FROM service_resource_interaction interaction
                                    WHERE interaction.service_id = frontier.service_id
@@ -163,7 +163,7 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
         Set<UUID> released = deleteInteractions(serviceId);
         upsertResources(interactions);
         insertInteractions(indexedCommitId, generation, interactions);
-        insertEvidenceSupport(interactions);
+        insertSupport(interactions);
         interactions.forEach(interaction -> released.remove(interaction.resource().id()));
         orphanCleaner.deleteReleased(released);
     }
@@ -277,16 +277,15 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
                 });
     }
 
-    /**
-     * Only evidence support is stored: readers verify an interaction through its
-     * active evidence. Node and relation support still feed the content hash.
-     */
-    private void insertEvidenceSupport(List<ResolvedInteraction> interactions) {
+    private void insertSupport(List<ResolvedInteraction> interactions) {
         List<SupportRow> evidence = new ArrayList<>();
+        List<FactRow> facts = new ArrayList<>();
         for (ResolvedInteraction interaction : interactions) {
             for (InteractionSupport support : interaction.support()) {
                 if (support.kind() == InteractionSupport.Kind.EVIDENCE) {
                     evidence.add(new SupportRow(interaction.id(), support.id(), support.role()));
+                } else {
+                    facts.add(new FactRow(interaction.id(), support));
                 }
             }
         }
@@ -294,6 +293,16 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
             statement.setObject(1, row.interactionId());
             statement.setObject(2, row.supportId());
             statement.setString(3, row.role());
+        });
+        jdbcTemplate.batchUpdate("""
+                INSERT INTO service_resource_interaction_fact (interaction_id, fact_kind, fact_id, support_role)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT DO NOTHING
+                """, facts, BATCH_SIZE, (statement, row) -> {
+            statement.setObject(1, row.interactionId());
+            statement.setString(2, row.support().kind().name());
+            statement.setObject(3, row.support().id());
+            statement.setString(4, row.support().role());
         });
     }
 
@@ -325,4 +334,6 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
     private record PublishableFrontier(String contentHash, boolean reusableForCommit) {}
 
     private record SupportRow(UUID interactionId, UUID supportId, String role) {}
+
+    private record FactRow(UUID interactionId, InteractionSupport support) {}
 }

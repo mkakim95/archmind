@@ -29,6 +29,21 @@ const router = createRouter({
       props: true,
     },
     {
+      path: '/services/:serviceId/impact',
+      name: 'impact-resolve',
+      component: () => import('../views/ImpactResolveView.vue'),
+      props: route => ({
+        serviceId: String(route.params.serviceId),
+        factIds: [route.query.factId].flat().filter((id): id is string => Boolean(id)),
+      }),
+    },
+    {
+      path: '/impact/resources/:id',
+      name: 'resource-impact',
+      component: () => import('../views/ImpactAnalysisView.vue'),
+      props: true,
+    },
+    {
       path: '/map',
       name: 'landscape',
       component: () => import('../views/LandscapeView.vue'),

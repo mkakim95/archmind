@@ -79,6 +79,7 @@ public class JdbcProjectionReadinessQueryAdapter implements ProjectionReadinessQ
                         LEFT JOIN service_catalog_entry catalog ON catalog.service_id = service.id
                         LEFT JOIN indexed_commit indexed
                           ON indexed.service_id = service.id
+                         AND indexed.branch_id = catalog.indexed_branch_id
                          AND indexed.commit_sha = catalog.last_indexed_commit
                         LEFT JOIN architecture_projection_frontier frontier
                           ON frontier.service_id = service.id

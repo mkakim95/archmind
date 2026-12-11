@@ -401,9 +401,8 @@ public class SingleIndexingWorker {
         String analysisVersion = analyzers.parserVersion(input);
         String technologyVersion = technologies.detectorVersion(input);
         String combined = analysisVersion + ";technology=" + technologyVersion;
-        return combined.length() <= 120
-                ? combined
-                : "pipeline-sha256:" + AnalyzerPipeline.sha256(combined);
+        return combined.length() <= 120 ? combined
+                : AnalyzerPipeline.compactVersion(combined, analyzers.knownWithoutArchitectureFacts(analysisVersion));
     }
 
     private static IndexingFileInput input(IndexingJob job, String path, String content) {

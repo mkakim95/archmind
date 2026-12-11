@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import ArchitecturePage from '@/components/ArchitecturePage.vue'
+import ImpactAction from '@/components/ImpactAction.vue'
 import FactEvidence from '@/components/FactEvidence.vue'
 import { useServiceArchitecture } from '@/composables/useServiceArchitecture'
 import { useI18n } from '@/i18n'
@@ -34,6 +35,7 @@ const events = computed(() => inventory.value.events)
             {{ event.direction === 'PRODUCES' ? t('architecture.produces') : t('architecture.consumes') }}
           </span>
           <code class="fact-card__title">{{ event.topic }}</code>
+          <ImpactAction :service-id="serviceId" :fact-ids="event.factIds" />
         </div>
         <dl v-if="event.participants.length" class="fact-card__details">
           <dt>{{ t('architecture.handlers') }}</dt>

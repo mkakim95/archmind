@@ -1,7 +1,10 @@
 package kz.kazdream.archmind.indexing.application;
 
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import kz.kazdream.archmind.indexing.application.port.out.FileAnalyzer;
 import kz.kazdream.archmind.indexing.application.port.out.RepositoryContextCollector;
 import kz.kazdream.archmind.indexing.domain.analysis.ContentDigest;
@@ -13,12 +16,18 @@ import org.springframework.stereotype.Service;
 @Service
 public class AnalyzerPipeline {
 
+    private static final String NO_FACTS_HASH = "non-architecture-sha256:";
     private final List<FileAnalyzer> analyzers;
+    private final Set<String> nonArchitectureVersions;
 
     public AnalyzerPipeline(List<FileAnalyzer> analyzers) {
         this.analyzers = analyzers.stream()
                 .sorted(Comparator.comparing(FileAnalyzer::name))
                 .toList();
+        this.nonArchitectureVersions = analyzers.stream()
+                .filter(analyzer -> !analyzer.contributesArchitectureFacts())
+                .map(analyzer -> analyzer.name() + "@" + analyzer.version())
+                .collect(Collectors.toUnmodifiableSet());
         if (this.analyzers.isEmpty()) {
             throw new IllegalStateException("at least one file analyzer is required");
         }
@@ -33,7 +42,25 @@ public class AnalyzerPipeline {
                 .map(analyzer -> analyzer.name() + "@" + analyzer.version())
                 .reduce((left, right) -> left + "," + right)
                 .orElseThrow();
-        return signature.length() <= 120 ? signature : "pipeline-sha256:" + sha256(signature);
+        return signature.length() <= 120 ? signature
+                : compactVersion(signature, selected.stream().noneMatch(FileAnalyzer::contributesArchitectureFacts));
+    }
+
+    /** Recognizes persisted provenance only when every analyzer is explicitly known to produce no facts. */
+    public boolean knownWithoutArchitectureFacts(String parserVersion) {
+        if (parserVersion == null) {
+            return false;
+        }
+        String analysis = parserVersion.split(";technology=", 2)[0];
+        if (analysis.startsWith(NO_FACTS_HASH)) {
+            return analysis.substring(NO_FACTS_HASH.length()).matches("[0-9a-f]{64}");
+        }
+        return analysis.equals("unsupported")
+                || Arrays.stream(analysis.split(",", -1)).allMatch(nonArchitectureVersions::contains);
+    }
+
+    static String compactVersion(String version, boolean noArchitectureFacts) {
+        return (noArchitectureFacts ? NO_FACTS_HASH : "pipeline-sha256:") + sha256(version);
     }
 
     public FileAnalysisResult analyze(IndexingFileInput file) {

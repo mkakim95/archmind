@@ -14,6 +14,11 @@ public interface FileAnalyzer {
 
     String version();
 
+    /** False for analyzers which exclusively produce chunks or other non-architecture output. */
+    default boolean contributesArchitectureFacts() {
+        return true;
+    }
+
     boolean supports(IndexingFileInput file);
 
     FileAnalysisResult analyze(IndexingFileInput file);

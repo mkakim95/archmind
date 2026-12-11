@@ -29,6 +29,11 @@ public final class SourceTextFileAnalyzer implements FileAnalyzer {
     }
 
     @Override
+    public boolean contributesArchitectureFacts() {
+        return false;
+    }
+
+    @Override
     public boolean supports(IndexingFileInput file) {
         return true;
     }

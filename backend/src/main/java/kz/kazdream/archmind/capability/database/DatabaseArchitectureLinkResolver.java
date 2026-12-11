@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import kz.kazdream.archmind.impact.domain.ImpactRules;
 import kz.kazdream.archmind.linking.application.port.out.ArchitectureLinkResolver;
 import kz.kazdream.archmind.linking.application.port.out.LinkingFactHydrator;
 import kz.kazdream.archmind.linking.domain.CanonicalResource;
@@ -23,7 +24,7 @@ import kz.kazdream.archmind.linking.domain.ResourceKind;
 import org.springframework.stereotype.Component;
 
 @Component
-public final class DatabaseArchitectureLinkResolver implements ArchitectureLinkResolver {
+public final class DatabaseArchitectureLinkResolver implements ArchitectureLinkResolver, ImpactRules {
 
     public static final String RESOURCE_KIND = "DATA_RESOURCE";
     public static final String VERSION = "1.0.0";
@@ -48,6 +49,16 @@ public final class DatabaseArchitectureLinkResolver implements ArchitectureLinkR
                     CODE_SYMBOL_NODE)
             .relations(LinkingFactRequirement.ownOnly(LinkingFactDetail.FULL), READS, WRITES)
             .build();
+
+    @Override
+    public Set<String> directInteractions() {
+        return Set.of(READS, WRITES);
+    }
+
+    @Override
+    public Set<Transfer> transfers() {
+        return Set.of(new Transfer(WRITES, READS));
+    }
 
     @Override
     public String name() {

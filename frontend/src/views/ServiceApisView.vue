@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import ArchitecturePage from '@/components/ArchitecturePage.vue'
+import ImpactAction from '@/components/ImpactAction.vue'
 import FactEvidence from '@/components/FactEvidence.vue'
 import { useServiceArchitecture } from '@/composables/useServiceArchitecture'
 import { useI18n } from '@/i18n'
@@ -37,6 +38,7 @@ const endpoints = computed(() => inventory.value.endpoints)
             {{ endpoint.method || t('architecture.unknownMethod') }}
           </span>
           <code class="fact-card__title">{{ endpoint.path }}</code>
+          <ImpactAction :service-id="serviceId" :fact-ids="endpoint.factIds" />
         </div>
         <dl v-if="endpoint.handlers.length" class="fact-card__details">
           <dt>{{ t('architecture.handlers') }}</dt>

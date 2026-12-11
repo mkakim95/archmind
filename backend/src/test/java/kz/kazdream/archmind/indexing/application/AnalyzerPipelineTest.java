@@ -42,6 +42,21 @@ class AnalyzerPipelineTest {
     }
 
     @Test
+    void compactedVersionPreservesAnExplicitAbsenceOfArchitectureAnalyzers() {
+        var chunks = mock(FileAnalyzer.class);
+        when(chunks.name()).thenReturn("chunk-analyzer-" + "x".repeat(120));
+        when(chunks.version()).thenReturn("1");
+        when(chunks.supports(any())).thenReturn(true);
+        when(chunks.contributesArchitectureFacts()).thenReturn(false);
+        var pipeline = new AnalyzerPipeline(List.of(chunks));
+        String version = pipeline.parserVersion(input("src/resource.unknown", "content"));
+        assertThat(version.length()).isLessThanOrEqualTo(120);
+        assertThat(pipeline.knownWithoutArchitectureFacts(version)).isTrue();
+        assertThat(pipeline.knownWithoutArchitectureFacts("pipeline-sha256:" + "a".repeat(64))).isFalse();
+        assertThat(pipeline.knownWithoutArchitectureFacts("non-architecture-sha256:incomplete")).isFalse();
+    }
+
+    @Test
     void offersEveryAcceptedFileToItsOwnCollectorInPathOrder() {
         RecordingCollector java = new RecordingCollector(path -> path.endsWith(".java"));
         RecordingCollector yaml = new RecordingCollector(path -> path.endsWith(".yml"));

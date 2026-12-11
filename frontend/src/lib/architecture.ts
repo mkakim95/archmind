@@ -12,6 +12,7 @@ export interface ApiEndpoint {
   id: string
   method: string
   path: string
+  factIds: string[]
   handlers: string[]
   evidenceIds: string[]
 }
@@ -76,6 +77,7 @@ export interface EventRelation {
   id: string
   direction: 'PRODUCES' | 'CONSUMES'
   topic: string
+  factIds: string[]
   participants: string[]
   evidenceIds: string[]
 }
@@ -166,9 +168,11 @@ function collectEndpoints(
       id,
       method,
       path,
+      factIds: [],
       handlers: [],
       evidenceIds: [],
     }
+    addUnique(endpoint.factIds, target.id)
     addUnique(endpoint.handlers, nodes.get(edge.sourceNodeId)?.label)
     addAll(endpoint.evidenceIds, edge.evidenceIds)
     addAll(endpoint.evidenceIds, target.evidenceIds)
@@ -412,9 +416,11 @@ function collectEvents(
       id,
       direction,
       topic: topicNode.label,
+      factIds: [],
       participants: [],
       evidenceIds: [],
     }
+    addUnique(event.factIds, edge.id)
     addUnique(event.participants, symbolNode?.label ?? serviceNames.get(edge.serviceId))
     addAll(event.evidenceIds, edge.evidenceIds)
     events.set(id, event)

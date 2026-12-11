@@ -315,6 +315,7 @@ describe('summarizeArchitecture', () => {
     expect(summary.events).toEqual([
       {
         id: 'PRODUCES:orders.created',
+        factIds: ['produce'],
         direction: 'PRODUCES',
         topic: 'orders.created',
         participants: ['com.acme.OrderRepository#save:update'],

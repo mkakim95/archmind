@@ -18,7 +18,8 @@ public final class ArchitectureResolverRegistry {
                 .sorted((left, right) -> left.name().compareTo(right.name()))
                 .toList();
         validateIdentities(this.resolvers);
-        this.version = StableHash.sha256(this.resolvers.stream()
+        // A storage format change requires republishing from existing indexed facts.
+        this.version = StableHash.sha256("fact-support-v1|" + this.resolvers.stream()
                 .map(resolver -> resolver.name() + ":" + resolver.version())
                 .reduce((left, right) -> left + "|" + right)
                 .orElse(""));
