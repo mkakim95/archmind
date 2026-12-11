@@ -947,84 +947,14 @@ input[type="radio"] {
   border-left: 1.5px solid var(--line-frame);
 }
 
-/* ── Editorial Login Dossier Spread ────────────────────────────────────── */
-
-.login {
-  position: relative;
-  display: grid;
-  place-items: center;
-  min-height: 100vh;
-  padding: 2.5rem 1.5rem;
-}
-
-.login__spread {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(20rem, 25rem);
-  gap: clamp(2rem, 5vw, 4.5rem);
-  align-items: center;
-  width: min(1040px, 100%);
-}
-
-.login__dossier {
-  display: grid;
-  gap: 1.35rem;
-  animation: editorial-curtain 620ms var(--ease) both;
-}
-
-.login__title-row {
-  display: flex;
-  align-items: center;
-  gap: 0.9rem;
-}
-
-.login__wordmark {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: clamp(3rem, 5.4vw, 4.35rem);
-  font-weight: 400;
-  letter-spacing: -0.03em;
-  line-height: 0.96;
-}
-
-.login__tagline {
-  max-width: 44ch;
-  margin: 0;
-  color: var(--text-soft);
-  font-family: var(--font-serif);
-  font-size: 1.24rem;
-  line-height: 1.52;
-  text-wrap: pretty;
-}
-
-.login__meta-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 0.9rem;
-  align-items: center;
-  padding-top: 0.9rem;
-  border-top: 1px solid var(--line);
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.login__meta-sep {
-  width: 1px;
-  height: 0.75rem;
-  background: var(--line-strong);
-  opacity: 0.45;
-}
+/* Sign-in form */
 
 .login__card {
-  width: 100%;
   padding: 2.15rem;
   border: 1.5px solid var(--line-frame);
   border-radius: var(--radius);
   background: var(--panel);
   box-shadow: 7px 7px 0 var(--editorial-shadow-strong);
-  animation: editorial-rise 480ms var(--ease) 80ms both;
 }
 
 .login__brand {
@@ -1513,15 +1443,6 @@ input[type="radio"] {
   }
 }
 
-@media (max-width: 900px) {
-  .login__spread {
-    grid-template-columns: minmax(0, 1fr);
-    max-width: 29rem;
-    gap: 1.75rem;
-  }
-
-}
-
 @media (max-width: 760px) {
   .services-page { padding-top: 1.2rem; }
   .services-page .page-heading { gap: .65rem; margin-bottom: .75rem; padding-bottom: .75rem; }
@@ -1634,8 +1555,6 @@ input[type="radio"] {
   .answer-panel,
   .evidence-card,
   .tufte-footnote-card,
-  .login__dossier,
-  .login__card,
   .progress-track span,
   .mermaid-host svg,
   .mermaid-host .flowchart-link.is-selected,
