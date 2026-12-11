@@ -48,6 +48,9 @@ management:
         enabled: true
 
 archmind:
+  mcp:
+    enabled: ${ARCHMIND_MCP_ENABLED:false}
+    token: ${ARCHMIND_MCP_TOKEN:}
   auth:
     # Interactive sign-in for the operator interface. Every /api and /actuator
     # endpoint requires a session, except sign-in itself, provider webhooks

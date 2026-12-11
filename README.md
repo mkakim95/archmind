@@ -80,6 +80,53 @@ to open a resource from its card. On upgrade the reconciliation worker republish
 existing projections from indexed facts. Run the PostgreSQL regression with
 `./mvnw -Dtest=JdbcImpactAnalysisIT test` against the migrated test database above.
 
+## Connect an IDE or agent over MCP
+
+ArchMind serves read-only tools over stateless Streamable HTTP at
+`/archmind/mcp` with the default context path. To enable the endpoint, set
+`ARCHMIND_MCP_ENABLED=true`, supply a dedicated `ARCHMIND_MCP_TOKEN` in the
+server environment, and restart ArchMind. Generate a token with
+`openssl rand -hex 32`. Anyone holding it can query evidence across the
+instance's active catalog. Use HTTPS for remote access. To rotate access,
+replace the token, restart ArchMind and update the clients.
+
+For Claude Code, export the issued token in the client environment and run
+the following command with the URL of your instance:
+
+```sh
+claude mcp add --transport http archmind https://archmind.example.com/archmind/mcp \
+  --header "Authorization: Bearer ${ARCHMIND_MCP_TOKEN}"
+```
+
+For Cursor, add this entry to your user-level `~/.cursor/mcp.json` and make
+the token available in Cursor's environment:
+
+```json
+{
+  "mcpServers": {
+    "archmind": {
+      "url": "https://archmind.example.com/archmind/mcp",
+      "headers": { "Authorization": "Bearer ${env:ARCHMIND_MCP_TOKEN}" }
+    }
+  }
+}
+```
+
+| Tool | Use |
+| --- | --- |
+| `list_services` | Discover active service IDs, branches and indexed commits. Follow `nextOffset` for more services. |
+| `search_facts` | Find a published fact by literal name and inspect its source and usages. |
+| `verified_graph` | Read verified edges and their evidence for up to 50 selected services. Check projection availability and truncation. |
+| `resolve_impact` | Pass a search result's `serviceId` and fact `id` to obtain impact resource IDs. |
+| `analyze_impact` | Inspect affected services, coverage and candidate status for a resource. |
+| `impact_paths` | Pass the resource ID, affected service ID and analysis revision to read path evidence. Follow `nextCursor` for further paths. |
+| `hybrid_retrieval` | Retrieve ranked evidence for a question within selected service IDs, using the instance's configured retrieval capabilities. |
+
+For example, ask your agent to find a resource by name, trace the affected
+services and cite the indexed files. The agent can follow the fact, resource
+and service IDs through the three impact tools. If a revision changes
+between pages, rerun the analysis to obtain a fresh revision.
+
 ## Toolchain
 
 | Component | Pinned version |
