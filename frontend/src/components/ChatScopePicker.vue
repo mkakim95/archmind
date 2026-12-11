@@ -75,22 +75,53 @@ function fold(id: string) {
 
 <template>
   <div class="scope-picker">
-    <input v-model="search" type="search" class="scope-search" :aria-label="t('scope.search')" :placeholder="t('scope.search')" />
-    <ChatScopePresets :selection="selection" @apply="replace" />
+    <div class="scope-search-field">
+      <input v-model="search" type="search" class="scope-search" :aria-label="t('scope.search')" :placeholder="t('scope.search')" />
+    </div>
     <div class="selector-actions">
       <button v-if="search.trim()" type="button" class="text-button" :disabled="!matches.some(id => !selected.has(id))"
         @click="replace([...selection, ...matches])">{{ t('scope.addMatches') }}</button>
       <button v-else type="button" class="text-button" @click="replace(props.services.slice(0, limit).map(s => s.id))">
         {{ services.length > limit ? t('scope.first', { count: limit }) : t('chat.selectAll') }}
       </button>
-      <button type="button" class="text-button" @click="replace([])">{{ t('chat.clear') }}</button>
+      <button type="button" class="text-button" :disabled="!selection.length" @click="replace([])">{{ t('chat.clear') }}</button>
     </div>
     <p v-if="groupsFailed" role="status">{{ t('scope.groupsError') }}
       <button type="button" class="text-button" @click="loadGroups">{{ t('common.tryAgain') }}</button>
     </p>
     <p v-if="overflow" class="scope-notice" role="status">{{ t('scope.overflow', { count: limit }) }}</p>
+    <fieldset class="service-options">
+      <legend class="sr-only">{{ t('chat.servicesLegend') }}</legend>
+      <template v-for="row in rows" :key="row.kind + row.id">
+        <div v-if="row.kind === 'group'" class="scope-group" :style="{ '--depth': Math.min(row.depth, 4) }">
+          <button v-if="!search.trim()" type="button" class="text-button scope-fold"
+            :aria-label="(collapsed.has(row.id) ? t('groups.expand') : t('groups.collapse')) + ' ' + row.name"
+            :aria-expanded="!collapsed.has(row.id)" @click="fold(row.id)"><span aria-hidden="true" class="scope-chevron"></span></button>
+          <label>
+            <input type="checkbox" :data-group="row.id" :checked="row.ids.every(id => selected.has(id))"
+              :indeterminate="row.ids.some(id => selected.has(id)) && !row.ids.every(id => selected.has(id))"
+              @change="groupChange(row.ids, $event)" />
+            <span>{{ row.name }}</span>
+            <small>{{ row.ids.length }}</small>
+          </label>
+        </div>
+        <label v-else class="service-option" :style="{ '--depth': Math.min(row.depth, 4) }"
+          :class="{ 'service-option--disabled': selection.length >= limit && !selected.has(row.id) }">
+          <input type="checkbox" :value="row.id" :checked="selected.has(row.id)"
+            :disabled="selection.length >= limit && !selected.has(row.id)" @change="toggle([row.id])" />
+          <span class="service-option__copy">
+            <strong :title="row.service.name">{{ row.service.name }}</strong>
+            <span class="service-option__meta">
+              <small v-if="row.service.indexedBranch" :title="row.service.indexedBranch">{{ row.service.indexedBranch }}</small>
+              <StatusBadge :status="row.service.lastIndexingStatus" />
+            </span>
+          </span>
+        </label>
+      </template>
+      <p v-if="!rows.length">{{ t('scope.noMatches') }}</p>
+    </fieldset>
     <section v-if="suggestions.length || neighborsFailed" class="scope-related">
-      <strong>{{ t('scope.related') }}</strong>
+      <strong v-if="suggestions.length">{{ t('scope.related') }}</strong>
       <button v-for="n in suggestions" :key="n.serviceId" type="button" class="text-button scope-neighbor"
         @click="toggle([n.serviceId])">
         + {{ byId.get(n.serviceId)?.name }}
@@ -100,31 +131,7 @@ function fold(id: string) {
         <button type="button" class="text-button" @click="retry++">{{ t('common.tryAgain') }}</button>
       </p>
     </section>
-    <fieldset class="service-options">
-      <legend class="sr-only">{{ t('chat.servicesLegend') }}</legend>
-      <template v-for="row in rows" :key="row.kind + row.id">
-        <div v-if="row.kind === 'group'" class="scope-group" :style="{ marginInlineStart: Math.min(row.depth, 4) * 0.6 + 'rem' }">
-          <button v-if="!search.trim()" type="button" class="text-button scope-fold"
-            :aria-label="(collapsed.has(row.id) ? t('groups.expand') : t('groups.collapse')) + ' ' + row.name"
-            :aria-expanded="!collapsed.has(row.id)" @click="fold(row.id)">{{ collapsed.has(row.id) ? '▸' : '▾' }}</button>
-          <label>
-            <input type="checkbox" :data-group="row.id" :checked="row.ids.every(id => selected.has(id))"
-              :indeterminate="row.ids.some(id => selected.has(id)) && !row.ids.every(id => selected.has(id))"
-              @change="groupChange(row.ids, $event)" />
-            {{ row.name }} ({{ row.ids.length }})
-          </label>
-        </div>
-        <label v-else class="service-option" :style="{ marginInlineStart: Math.min(row.depth, 4) * 0.6 + 'rem' }"
-          :class="{ 'service-option--disabled': selection.length >= limit && !selected.has(row.id) }">
-          <input type="checkbox" :value="row.id" :checked="selected.has(row.id)"
-            :disabled="selection.length >= limit && !selected.has(row.id)" @change="toggle([row.id])" />
-          <span class="check-control" aria-hidden="true">✓</span>
-          <span class="service-option__copy"><strong>{{ row.service.name }}</strong><small>{{ row.service.indexedBranch }}</small></span>
-          <StatusBadge :status="row.service.lastIndexingStatus" />
-        </label>
-      </template>
-      <p v-if="!rows.length">{{ t('scope.noMatches') }}</p>
-    </fieldset>
+    <ChatScopePresets :selection="selection" @apply="replace" />
 
   </div>
 </template>
