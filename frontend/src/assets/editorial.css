@@ -433,7 +433,7 @@ input[type="radio"] {
   line-height: 1;
 }
 
-.catalog-summary span:not(.odometer-digit):not(.catalog-summary__tag):not(.catalog-summary__tag-dot) {
+.catalog-summary > div > span {
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: 0.72rem;
@@ -1227,8 +1227,41 @@ input[type="radio"] {
   color: var(--text);
 }
 
+/* Catalog search and scope */
+.catalog-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem 1rem;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.catalog-tools input {
+  flex: 1 1 17rem;
+  min-width: 0;
+  max-width: 32rem;
+  min-height: 2.6rem;
+}
+
+.catalog-filter-toggle, .catalog-refresh span:first-child { display: none; }
+
+.service-grid, .group-node__body, .ungrouped-block {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.service-card__titleline { margin: 0; min-width: 0; }
+.service-card__name { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: .18em; }
+.service-card__name:hover { color: var(--accent); text-decoration-color: currentColor; }
+.service-card__path { color: var(--text-soft); font-size: .8rem; overflow-wrap: anywhere; }
+.service-card__header > .mode-badge {
+  grid-column: 1 / -1;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .catalog-summary { flex-wrap: wrap; }
-.catalog-summary > .catalog-statuses {
+.catalog-statuses {
   display: flex;
   flex-wrap: wrap;
   gap: .4rem;
@@ -1509,22 +1542,45 @@ input[type="radio"] {
 }
 
 @media (max-width: 760px) {
-  /* Group headers wrap cleanly onto two rows so badges & actions never collide or clip. */
-  .group-node__header {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.45rem;
-    padding: 0.65rem 0.75rem;
+  .services-page { padding-top: 1.2rem; }
+  .services-page .page-heading { gap: .65rem; margin-bottom: .75rem; padding-bottom: .75rem; }
+  .services-page .page-intro { margin-top: .3rem; font-size: 1rem; }
+  .services-page .page-heading__actions { flex-wrap: wrap; gap: .4rem; }
+  .services-page .page-heading__actions .button { width: auto; min-height: 2.4rem; padding: .45rem .65rem; }
+  .services-page .catalog-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    gap: .45rem;
+    align-items: center;
+    margin-bottom: .65rem;
+    padding: .55rem .7rem;
   }
+  .catalog-summary > div:not(.catalog-statuses) { grid-template-columns: 1fr; gap: .15rem; }
+  .catalog-summary > div > span { font-size: .63rem; }
+  .catalog-summary .catalog-refresh { width: 2.5rem; height: 2.5rem; margin: 0; text-align: center; }
+  .catalog-refresh span:first-child { display: inline; font-size: 1.2rem; }
+  .catalog-refresh span:last-child { display: none; }
 
-  .group-node__counts,
-  .group-node__actions {
-    flex-wrap: wrap;
-    padding-left: 1.25rem;
-  }
+  .catalog-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; }
+  .catalog-tools input { width: 100%; }
+  .catalog-filter-toggle { display: inline-flex; max-width: 9rem; white-space: normal; }
+  .catalog-statuses { display: none; grid-column: 1 / -1; }
+  .catalog-statuses--open { display: flex; }
 
-  .group-node__body {
-    padding: 0.55rem 0.55rem 0.65rem 0.75rem;
-  }
+  .group-node__header { grid-template-columns: minmax(0, 1fr) auto; gap: 0 .25rem; padding: .25rem .4rem; }
+  .group-node__actions { grid-row: 1 / 3; grid-column: 2; }
+  .group-node__counts { flex-wrap: wrap; padding: 0 0 .2rem 1.45rem; }
+  .group-node__counts .count-pill { border: 0; padding: 0 .3rem 0 0; background: none; }
+  .group-node__body { padding: .35rem .25rem .35rem .45rem; }
+  .group-node__path, .group-node__toggle .group-monogram { display: none; }
+
+  .service-card__header { grid-template-columns: minmax(0, 1fr); gap: .25rem; padding: .4rem; }
+  .service-card__heading { gap: .35rem; }
+  .service-card__heading .service-monogram { display: none; }
+  .service-card__identity { flex: 1; }
+  .service-card__header > .status-badge, .service-card__header > .mode-badge { margin-left: 2.35rem; max-width: calc(100% - 2.35rem); }
+  .service-card__titleline { flex-wrap: wrap; gap: .2rem .4rem; }
+  .service-card__name { white-space: normal; overflow-wrap: anywhere; }
 
   .chat-heading { flex-direction: column; }
 
