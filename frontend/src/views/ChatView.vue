@@ -258,7 +258,7 @@ function errorMessage(error: unknown, fallback: string): string {
       </div>
 
       <div v-if="submitting" class="answer-loading" role="status">
-        <TelemetryPulseGraphic variant="thinking" />
+        <TelemetryPulseGraphic />
         <div>
           <strong>{{ t('chat.reviewingKnowledge') }}</strong>
           <span>{{ t('chat.searchingScope', { count: selectedServiceIds.length }) }}</span>
