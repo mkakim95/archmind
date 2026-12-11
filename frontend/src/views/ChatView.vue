@@ -192,7 +192,10 @@ function errorMessage(error: unknown, fallback: string): string {
       <div class="selector-heading">
         <h2 id="service-selection-title">{{ t('chat.selectServices') }}</h2>
         <div class="selector-heading__right">
-          <span class="count-pill"><OdometerNumber :value="selectedServiceIds.length" /></span>
+          <span class="scope-count" :title="t('chat.scopeHint', { count: selectedServiceIds.length, limit: MAX_SERVICE_SELECTION })">
+            <span class="sr-only">{{ t('chat.scopeHint', { count: selectedServiceIds.length, limit: MAX_SERVICE_SELECTION }) }}</span>
+            <span aria-hidden="true"><OdometerNumber :value="selectedServiceIds.length" /> / {{ MAX_SERVICE_SELECTION }}</span>
+          </span>
           <button
             type="button"
             class="mobile-panel-toggle"
@@ -220,9 +223,6 @@ function errorMessage(error: unknown, fallback: string): string {
       </div>
       <ChatScopePicker v-else :model-value="selectedServiceIds" @update:model-value="updateScope" :services="activeServices" :limit="MAX_SERVICE_SELECTION" />
 
-      <div class="selector-footer">
-        <span>{{ t('chat.scopeHint') }}</span>
-      </div>
       <ChatSessionList :revision="revision" :current="loadedId" />
     </aside>
 

@@ -39,7 +39,11 @@ function save() {
 
 <template>
   <details class="scope-presets">
-    <summary>{{ t('scope.presets') }} ({{ presets.length }})</summary>
+    <summary>
+      <span>{{ t('scope.presets') }}</span>
+      <small v-if="presets.length">{{ presets.length }}</small>
+      <span class="scope-chevron" aria-hidden="true"></span>
+    </summary>
     <p>{{ t('scope.presetHint') }}</p>
     <div v-for="preset in presets" :key="preset.name" class="scope-preset-row">
       <button type="button" class="text-button scope-preset-apply" @click="emit('apply', preset.ids)">

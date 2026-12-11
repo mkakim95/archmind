@@ -595,16 +595,24 @@ input[type="radio"] {
 /* ── Chat Workspace, Tufte Footnotes & Answer Monograph ────────────────── */
 
 .service-selector {
-  border: 1.5px solid var(--line-frame);
-  border-radius: var(--radius);
-  background: var(--panel);
-  box-shadow: 4px 4px 0 var(--editorial-shadow);
+  border-color: var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-raised);
 }
 
 .selector-heading h2 {
   font-family: var(--font-serif);
-  font-size: 1.18rem;
+  font-size: 1.25rem;
   font-weight: 500;
+}
+
+.scope-count {
+  padding: .18rem .5rem;
+  border-radius: var(--radius-pill);
+  color: var(--accent);
+  background: var(--accent-soft);
+  font: 500 .75rem/1.4 var(--font-mono);
+  white-space: nowrap;
 }
 
 .question-composer {
@@ -1418,37 +1426,10 @@ input[type="radio"] {
   display: none;
 }
 
-.scope-picker .service-options {
-  max-height: min(36vh, 22rem);
-}
-
 .chat-sessions {
-  min-height: 5.5rem;
+  flex-shrink: 0;
+  min-height: 4rem;
   max-height: 28vh;
-}
-
-.service-option {
-  padding: 0.5rem 0.5rem;
-  border-left: 2.5px solid transparent;
-}
-
-.service-option:has(input:checked) {
-  border-color: var(--line);
-  border-left-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.scope-related {
-  padding: 0.45rem 0.6rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--panel-soft);
-  font-size: 0.78rem;
-}
-
-.scope-related p {
-  margin: 0.25rem 0 0;
-  color: var(--text-muted);
 }
 
 .answer-text code {
