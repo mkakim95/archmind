@@ -11,6 +11,7 @@ import { useI18n } from '@/i18n'
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const mainContent = ref<HTMLElement>()
 const signingOut = ref(false)
 
 // The sign-in page is its own full-height screen: no navigation to offer while
@@ -30,7 +31,7 @@ async function leave() {
 </script>
 
 <template>
-  <a class="skip-link" href="#main-content">{{ t('app.skipToContent') }}</a>
+  <a class="skip-link" href="#main-content" @click.prevent="mainContent?.focus()">{{ t('app.skipToContent') }}</a>
   <div class="app-shell">
     <ScrollProgressRail v-if="showShell" />
     <header v-if="showShell" class="app-header">
@@ -95,7 +96,7 @@ async function leave() {
       </div>
     </header>
 
-    <main id="main-content">
+    <main id="main-content" ref="mainContent" tabindex="-1">
       <RouterView />
     </main>
   </div>

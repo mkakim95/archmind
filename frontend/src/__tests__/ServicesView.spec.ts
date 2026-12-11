@@ -65,6 +65,20 @@ function buttonWithText(wrapper: VueWrapper, text: string) {
 }
 
 describe('ServicesView', () => {
+  it('filters the catalog by indexing status and restores the full list', async () => {
+    vi.mocked(listServices).mockResolvedValue([catalogService(), catalogService({
+      id: 'failed', name: 'Consumer', lastIndexingStatus: 'FAILED',
+    })])
+    const wrapper = mount(ServicesView, { global })
+    await flushPromises()
+    const failed = wrapper.get('.catalog-summary button[value=FAILED]')
+    expect(failed.text()).toContain('1')
+    await failed.trigger('click')
+    expect(wrapper.findAll('.service-card__name').map(el => el.text())).toEqual(['Consumer'])
+    await failed.trigger('click')
+    expect(wrapper.findAll('.service-card')).toHaveLength(2)
+  })
+
   it('shows a loading state and then the empty-catalog action', async () => {
     const catalog = deferred<CatalogService[]>()
     vi.mocked(listServices).mockReturnValue(catalog.promise)

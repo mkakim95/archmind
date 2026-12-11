@@ -13,6 +13,8 @@ const { t } = useI18n()
 const layers = { COMBINED: 'Combined', REST: 'REST', KAFKA: 'Kafka', DATA: 'Data' } as const
 const services = shallowRef<CatalogService[]>([])
 const groups = shallowRef<ServiceGroup[]>([])
+const selectionLimit = 50
+const search = ref('')
 const groupId = ref('')
 const selectedIds = ref<string[]>([])
 const focus = ref('')
@@ -34,7 +36,21 @@ const members = computed(() => {
   return services.value.filter(item => item.groupId && subtree.has(item.groupId))
 })
 const selected = computed(() => members.value.filter(item => selectedIds.value.includes(item.id)))
-watch(members, items => { selectedIds.value = items.map(item => item.id) }, { flush: 'sync' })
+const matches = computed(() => {
+  const term = search.value.trim().toLocaleLowerCase()
+  return members.value.filter(item => item.name.toLocaleLowerCase().includes(term))
+})
+const remainingMatches = computed(() => matches.value.filter(item => !selectedIds.value.includes(item.id)))
+function addMatches() {
+  const available = selectionLimit - selectedIds.value.length
+  selectedIds.value = [...selectedIds.value, ...remainingMatches.value.slice(0, available).map(item => item.id)]
+}
+watch(members, items => {
+  search.value = ''
+  const oversized = items.length > selectionLimit
+  selectedIds.value = oversized ? [] : items.map(item => item.id)
+  if (oversized) mobileFiltersOpen.value = true
+}, { flush: 'sync' })
 watch(selected, items => {
   if (!items.some(item => item.id === focus.value)) focus.value = ''
 }, { flush: 'sync' })
@@ -59,7 +75,7 @@ watch([selected, layer, focus, depth, revision], async (_, __, onCleanup) => {
   error.value = ''
   loading.value = false
   const serviceIds = selected.value.map(item => item.id)
-  if (!serviceIds.length || serviceIds.length > 50) return
+  if (!serviceIds.length || serviceIds.length > selectionLimit) return
 
   const controller = new AbortController()
   onCleanup(() => controller.abort())
@@ -93,7 +109,7 @@ watch([selected, layer, focus, depth, revision], async (_, __, onCleanup) => {
           :aria-expanded="mobileFiltersOpen"
           @click="mobileFiltersOpen = !mobileFiltersOpen"
         >
-          <span>{{ t('map.scope') }} · {{ selected.length }}</span>
+          <span>{{ t('map.scope') }} · {{ selected.length }} / {{ selectionLimit }}</span>
           <span aria-hidden="true">{{ mobileFiltersOpen ? '▴' : '▾' }}</span>
         </button>
         <label>{{ t('map.group') }}
@@ -103,16 +119,23 @@ watch([selected, layer, focus, depth, revision], async (_, __, onCleanup) => {
           </select>
         </label>
         <fieldset>
-          <legend>{{ t('map.scope') }} · {{ selected.length }}</legend>
+          <legend>{{ t('map.scope') }} · {{ selected.length }} / {{ selectionLimit }}</legend>
+          <input v-model="search" type="search" class="map-search"
+            :aria-label="t('scope.search')" :placeholder="t('scope.search')">
           <div class="scope-actions">
-            <button class="text-button" @click="selectedIds = members.map(item => item.id)">{{ t('chat.selectAll') }}</button>
+            <button v-if="remainingMatches.length <= selectionLimit - selectedIds.length" class="text-button"
+              :disabled="!remainingMatches.length" @click="addMatches">
+              {{ search.trim() ? t('scope.addMatches') : t('chat.selectAll') }}
+            </button>
             <button class="text-button" @click="selectedIds = []">{{ t('chat.clear') }}</button>
           </div>
           <div class="scope-list">
-            <label v-for="item in members" :key="item.id">
-              <input v-model="selectedIds" type="checkbox" :value="item.id"> {{ item.name }}
+            <label v-for="item in matches" :key="item.id">
+              <input v-model="selectedIds" type="checkbox" :value="item.id"
+                :disabled="selectedIds.length >= selectionLimit && !selectedIds.includes(item.id)"> {{ item.name }}
             </label>
-            <span v-if="!members.length">{{ t('chat.noActiveServices') }}</span>
+            <span v-if="members.length && !matches.length">{{ t('scope.noMatches') }}</span>
+            <span v-else-if="!members.length">{{ t('chat.noActiveServices') }}</span>
           </div>
         </fieldset>
         <label>{{ t('map.focus') }}
@@ -134,8 +157,7 @@ watch([selected, layer, focus, depth, revision], async (_, __, onCleanup) => {
           <button v-for="(label, value) in layers" :key="value" :value="value"
             class="button button--secondary" :aria-pressed="layer === value" @click="layer = value">{{ label }}</button>
         </div>
-        <p v-if="!selected.length" class="inline-notice">{{ t('chat.selectAtLeastOne') }}</p>
-        <p v-else-if="selected.length > 50" class="inline-notice">{{ t('map.limit') }}</p>
+        <p v-if="!selected.length" class="inline-notice">{{ members.length > selectionLimit ? t('map.chooseScope') : t('chat.selectAtLeastOne') }}</p>
         <p v-else-if="loading" role="status">{{ t('map.loading') }}</p>
         <p v-else-if="error" class="error-banner" role="alert">
           {{ error }} <button class="text-button" @click="revision++">{{ t('common.tryAgain') }}</button>
@@ -156,7 +178,8 @@ watch([selected, layer, focus, depth, revision], async (_, __, onCleanup) => {
 .map-filters, .map-panel { background: var(--panel); border: 1.5px solid var(--line-frame); border-radius: var(--radius); padding: 1.15rem; }
 .map-filters { display: grid; gap: 1.05rem; }
 .map-filters > label { display: grid; gap: .4rem; font-family: var(--font-mono); font-size: .72rem; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--text-muted); }
-.map-filters select { min-width: 0; width: 100%; padding: .5rem .6rem; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg-raised); color: var(--text); font-family: var(--font-sans); font-size: .88rem; }
+.map-search { margin-top: .45rem; }
+.map-filters select, .map-search { min-width: 0; width: 100%; padding: .5rem .6rem; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg-raised); color: var(--text); font-family: var(--font-sans); font-size: .88rem; }
 .map-filters fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .map-filters legend { font-family: var(--font-mono); font-size: .72rem; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--text-muted); padding: 0; }
 .scope-actions, .map-layers { display: flex; flex-wrap: wrap; gap: .45rem; margin: .5rem 0; }

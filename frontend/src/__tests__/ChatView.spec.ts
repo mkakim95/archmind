@@ -43,6 +43,7 @@ const global = {
 
 describe('ChatView', () => {
   beforeEach(() => {
+    sessionStorage.clear()
     vi.mocked(listServiceGroups).mockResolvedValue([])
     vi.mocked(listScopeNeighbors).mockResolvedValue([])
     vi.mocked(listChatSessions).mockResolvedValue([])
@@ -56,6 +57,25 @@ describe('ChatView', () => {
       }),
       catalogService({ id: 'legacy', name: 'Legacy', active: false }),
     ])
+  })
+
+  it('restores an unsent question and its active services after leaving the page', async () => {
+    const first = mount(ChatView, { global })
+    await flushPromises()
+    await first.get('input[value=orders]').setValue(true)
+    await first.get('textarea').setValue('Which resources are shared?')
+    first.unmount()
+    const reopened = mount(ChatView, { global })
+    await flushPromises()
+    expect(reopened.get('textarea').element.value).toBe('Which resources are shared?')
+    expect(reopened.get('input[value=orders]').element).toHaveProperty('checked', true)
+  })
+
+  it('offers the catalog beside the question when there are no active services', async () => {
+    vi.mocked(listServices).mockResolvedValue([])
+    const wrapper = mount(ChatView, { global })
+    await flushPromises()
+    expect(wrapper.get('.question-composer').text()).toContain('Open service catalog')
   })
 
   it('selects a whole subtree during name search and keeps hidden members in the request', async () => {

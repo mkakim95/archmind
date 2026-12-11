@@ -31,6 +31,7 @@ import type {
 } from '@/api/types'
 import { useBoundedPoll } from '@/composables/useBoundedPoll'
 import { useI18n } from '@/i18n'
+import { statusLabel } from '@/lib/format'
 import { buildCatalogTree } from '@/lib/groups'
 
 const { t } = useI18n()
@@ -69,7 +70,23 @@ const ACTIVE_INDEXING_STATUSES: ReadonlySet<CatalogIndexingStatus> = new Set([
 const NOTICE_DURATION_MS = 5_000
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 const activeCount = computed(() => services.value.filter((service) => service.active).length)
-const tree = computed(() => buildCatalogTree(groups.value, services.value))
+const statusFilter = ref<CatalogIndexingStatus | null>(null)
+const statusCounts = computed(() => {
+  const counts = new Map<CatalogIndexingStatus, number>()
+  for (const service of services.value) {
+    const status = service.lastIndexingStatus
+    counts.set(status, (counts.get(status) ?? 0) + 1)
+  }
+  return counts
+})
+watch(statusCounts, counts => {
+  if (statusFilter.value && !counts.has(statusFilter.value)) statusFilter.value = null
+})
+const tree = computed(() => {
+  if (!statusFilter.value) return buildCatalogTree(groups.value, services.value)
+  // Show matches even when their parent group is collapsed.
+  return { roots: [], ungrouped: services.value.filter(service => service.lastIndexingStatus === statusFilter.value) }
+})
 const activeJobs = ref<IndexingJob[]>([])
 const activeJobByService = computed(() => {
   const byService = new Map<string, IndexingJob>()
@@ -470,14 +487,6 @@ function clearGroupFormError() {
   groupFieldErrors.value = {}
 }
 
-function matrixSquareClass(service: CatalogService): string {
-  if (!service.active) return 'telemetry-matrix__sq--inactive'
-  if (ACTIVE_INDEXING_STATUSES.has(service.lastIndexingStatus)) return 'telemetry-matrix__sq--running'
-  if (service.lastIndexingStatus === 'FAILED') return 'telemetry-matrix__sq--failed'
-  if (service.lastIndexingStatus === 'SUCCEEDED') return 'telemetry-matrix__sq--ready'
-  return ''
-}
-
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
 }
@@ -515,17 +524,12 @@ function errorMessage(error: unknown, fallback: string): string {
         <strong><OdometerNumber :value="activeCount" /></strong>
         <span>{{ t('services.activeInChat') }}</span>
       </div>
-      <div v-if="services.length" class="telemetry-matrix" aria-hidden="true">
-        <span class="telemetry-matrix__label">{{ t('details.indexingStatus') }}</span>
-        <div class="telemetry-matrix__squares">
-          <span
-            v-for="service in services.slice(0, 48)"
-            :key="service.id"
-            class="telemetry-matrix__sq"
-            :class="matrixSquareClass(service)"
-            :title="`${service.name} · ${service.lastIndexingStatus}`"
-          ></span>
-        </div>
+      <div v-if="statusCounts.size" class="catalog-statuses" role="group" :aria-label="t('details.indexingStatus')">
+        <button v-for="[status, count] in statusCounts" :key="status" type="button"
+          :value="status" :aria-pressed="statusFilter === status"
+          @click="statusFilter = statusFilter === status ? null : status">
+          {{ statusLabel(status) }} · {{ count }}
+        </button>
       </div>
       <button class="text-button" type="button" :disabled="loading" @click="load">
         {{ t('services.refreshCatalog') }}

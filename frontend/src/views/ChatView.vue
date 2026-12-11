@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { askChat, getChatSession } from '@/api/chat'
 import { listServices } from '@/api/catalog'
@@ -10,6 +10,7 @@ import CopyButton from '@/components/CopyButton.vue'
 import ChatScopePicker from '@/components/ChatScopePicker.vue'
 import OdometerNumber from '@/components/OdometerNumber.vue'
 import TelemetryPulseGraphic from '@/components/TelemetryPulseGraphic.vue'
+import { chatDraftKey, readChatDraft, writeChatDraft } from '@/lib/chatDraft'
 import { useI18n } from '@/i18n'
 
 const props = defineProps<{ sessionId?: string }>()
@@ -32,6 +33,27 @@ const archived = ref(false)
 const pendingQuestion = ref('')
 const revision = ref(0)
 const mobileScopeOpen = ref(false)
+const selector = ref<HTMLElement>()
+const draftKey = computed(() => chatDraftKey(props.sessionId))
+const draftQuestion = computed({
+  get: () => question.value,
+  set: (value: string) => {
+    question.value = value
+    saveDraft()
+  },
+})
+function saveDraft() {
+  writeChatDraft(draftKey.value, { question: question.value, serviceIds: selectedServiceIds.value })
+}
+function updateScope(ids: string[]) {
+  selectedServiceIds.value = ids
+  saveDraft()
+}
+async function chooseServices() {
+  mobileScopeOpen.value = true
+  await nextTick()
+  selector.value?.querySelector<HTMLInputElement>('input[type=search]')?.focus()
+}
 let generation = 0
 const shareUrl = computed(() => loadedId.value
   ? new URL(router.resolve({ name: 'chat', params: { sessionId: loadedId.value } }).href, window.location.href).href
@@ -56,7 +78,10 @@ async function openSession(id?: string) {
   const token = ++generation
   loadedId.value = undefined
   messages.value = []
-  question.value = ''
+  const draft = readChatDraft(draftKey.value)
+  question.value = draft?.question ?? ''
+  const ids = draft?.serviceIds ?? []
+  selectedServiceIds.value = loadingServices.value ? ids : activeSelection(ids)
   pendingQuestion.value = ''
   archived.value = false
   submitting.value = false
@@ -71,7 +96,7 @@ async function openSession(id?: string) {
     archived.value = history.status === 'ARCHIVED'
     messages.value = history.messages
     const last = [...history.messages].reverse().find(m => m.role === 'USER')
-    const scope = last?.selectedServiceIds ?? history.selectedServiceIds
+    const scope = readChatDraft(draftKey.value)?.serviceIds ?? last?.selectedServiceIds ?? history.selectedServiceIds
     selectedServiceIds.value = loadingServices.value ? scope : activeSelection(scope)
   } catch (error) {
     if (token === generation) historyError.value = errorMessage(error, t('chat.sessionError'))
@@ -107,6 +132,8 @@ async function submitQuestion() {
   submitting.value = true
   submitError.value = ''
   const token = generation
+  const submittedKey = draftKey.value
+  const submittedDraft = readChatDraft(submittedKey)
   const content = question.value.trim()
   const scope = [...selectedServiceIds.value]
   pendingQuestion.value = content
@@ -114,6 +141,10 @@ async function submitQuestion() {
     const response = await askChat({
       sessionId: loadedId.value, question: content, serviceIds: scope, responseLocale: locale.value,
     })
+    // A late response may arrive after the user has begun another draft.
+    if (token === generation || JSON.stringify(readChatDraft(submittedKey)) === JSON.stringify(submittedDraft)) {
+      writeChatDraft(submittedKey, null)
+    }
     revision.value++
     if (token !== generation) return
     messages.value.push(
@@ -124,6 +155,9 @@ async function submitQuestion() {
         details: { passages: response.passages ?? [], diagram: response.diagram, diagnostics: response.diagnostics } },
     )
     question.value = ''
+    if (scope.length !== selectedServiceIds.value.length || scope.some((id, index) => id !== selectedServiceIds.value[index])) {
+      writeChatDraft(chatDraftKey(response.sessionId), { question: '', serviceIds: selectedServiceIds.value })
+    }
     if (!loadedId.value) {
       loadedId.value = response.sessionId
       await router.push({ name: 'chat', params: { sessionId: response.sessionId } })
@@ -150,6 +184,7 @@ function errorMessage(error: unknown, fallback: string): string {
 <template>
   <section class="chat-layout" aria-labelledby="chat-title">
     <aside
+      ref="selector"
       class="service-selector"
       :class="{ 'service-selector--mobile-open': mobileScopeOpen }"
       aria-labelledby="service-selection-title"
@@ -183,7 +218,7 @@ function errorMessage(error: unknown, fallback: string): string {
         <p>{{ t('chat.noActiveServices') }}</p>
         <RouterLink class="text-link" to="/services">{{ t('chat.openCatalog') }}</RouterLink>
       </div>
-      <ChatScopePicker v-else v-model="selectedServiceIds" :services="activeServices" :limit="MAX_SERVICE_SELECTION" />
+      <ChatScopePicker v-else :model-value="selectedServiceIds" @update:model-value="updateScope" :services="activeServices" :limit="MAX_SERVICE_SELECTION" />
 
       <div class="selector-footer">
         <span>{{ t('chat.scopeHint') }}</span>
@@ -233,10 +268,14 @@ function errorMessage(error: unknown, fallback: string): string {
       <p v-if="submitError" class="error-banner" role="alert">{{ submitError }}</p>
       <p v-if="archived">{{ t('chat.archived') }}</p>
       <form v-if="!archived && !historyError && !loadingSession" class="question-composer" @submit.prevent="submitQuestion">
+        <div v-if="!loadingServices && !servicesError && !activeServices.length" class="empty-chat-scope">
+          <span>{{ t('chat.noActiveServices') }}</span>
+          <RouterLink class="text-link" to="/services">{{ t('chat.openCatalog') }}</RouterLink>
+        </div>
         <label for="architecture-question">{{ t('chat.question') }}</label>
         <textarea
           id="architecture-question"
-          v-model="question"
+          v-model="draftQuestion"
           maxlength="8000"
           rows="4"
           :placeholder="t('chat.placeholder')"
@@ -252,7 +291,9 @@ function errorMessage(error: unknown, fallback: string): string {
               </span>
               <span v-if="selectedServices.length > 3" class="scope-chip">+{{ selectedServices.length - 3 }}</span>
             </template>
-            <span v-else class="composer-hint">{{ t('chat.selectAtLeastOne') }}</span>
+            <span v-else-if="loadingServices" class="composer-hint">{{ t('chat.loadingCatalog') }}</span>
+            <button v-else-if="servicesError" class="text-button" type="button" @click="loadServices">{{ t('common.tryAgain') }}</button>
+            <button v-else-if="activeServices.length" class="text-button" type="button" @click="chooseServices">{{ t('chat.selectServices') }}</button>
           </div>
           <div class="composer-submit">
             <kbd class="composer-shortcut">{{ t('chat.submitShortcut') }}</kbd>

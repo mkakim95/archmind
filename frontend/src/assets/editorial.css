@@ -119,17 +119,6 @@ input[type="radio"] {
   }
 }
 
-@keyframes square-pulse {
-  0%, 100% {
-    opacity: 0.45;
-    transform: scale(0.84);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.12);
-  }
-}
-
 /* ── Masthead & Scroll Progress Hairline ───────────────────────────────── */
 
 .app-header {
@@ -428,7 +417,7 @@ input[type="radio"] {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
-.catalog-summary > div:not(.telemetry-matrix) {
+.catalog-summary > div:not(.catalog-statuses) {
   display: grid;
   grid-template-columns: auto auto;
   gap: 0.15rem 0.55rem;
@@ -1238,67 +1227,24 @@ input[type="radio"] {
   color: var(--text);
 }
 
-/* ── Telemetry Unit-Square Matrix (Catalog Readiness HUD) ──────────────── */
-
-.telemetry-matrix {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.7rem;
-  padding-left: 1.15rem;
-  border-left: 1px solid var(--line);
-}
-
-.telemetry-matrix__label {
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 0.66rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.telemetry-matrix__squares {
+.catalog-summary { flex-wrap: wrap; }
+.catalog-summary > .catalog-statuses {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px;
-  max-width: 11.5rem;
-  align-items: center;
+  gap: .4rem;
 }
-
-.telemetry-matrix__sq {
-  width: 8px;
-  height: 8px;
-  border: 1px solid var(--line-frame);
-  border-radius: 1.5px;
-  background: transparent;
-  transition: background 260ms var(--ease), border-color 260ms var(--ease), transform 200ms var(--ease);
+.catalog-statuses button {
+  padding: .35rem .65rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--panel);
+  font: inherit;
+  font-size: .85rem;
+  cursor: pointer;
 }
-
-.telemetry-matrix__sq:hover {
-  transform: scale(1.45);
-}
-
-.telemetry-matrix__sq--ready {
-  border-color: var(--accent);
-  background: var(--accent);
-}
-
-.telemetry-matrix__sq--running {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 45%, var(--bg));
-  animation: square-pulse 1.5s ease-in-out infinite;
-}
-
-.telemetry-matrix__sq--failed {
-  border-color: var(--danger);
-  background: var(--danger);
-}
-
-.telemetry-matrix__sq--inactive {
-  border-color: var(--line-strong);
-  opacity: 0.45;
-}
+.catalog-statuses button:hover { border-color: var(--ink); }
+.catalog-statuses button[aria-pressed="true"] { background: var(--ink); color: var(--ink-inv); }
 
 /* ── UI/UX Refinements: Hierarchy, Copy Control, Metrics, Evidence & Mobile ── */
 
@@ -1418,6 +1364,15 @@ input[type="radio"] {
 /* Balanced Chat layout & cleaner nested service rows. */
 .chat-layout {
   grid-template-columns: 304px minmax(0, 1fr);
+}
+
+.empty-chat-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .35rem 1rem;
+  margin-bottom: 1rem;
+  color: var(--text-soft);
 }
 
 .selector-heading__right {
@@ -1541,10 +1496,6 @@ input[type="radio"] {
     gap: 1.75rem;
   }
 
-  .telemetry-matrix {
-    padding-left: 0;
-    border-left: 0;
-  }
 }
 
 @media (max-width: 760px) {
@@ -1566,6 +1517,18 @@ input[type="radio"] {
   }
 
   /* Collapsible mobile chat scope panel keeps conversation immediately above the fold. */
+  .selector-heading { position: relative; }
+
+  /* Extend the native disclosure button over its entire header. */
+  .mobile-panel-toggle::after {
+    position: absolute;
+    inset: 0;
+    content: '';
+  }
+  .selector-heading:has(.mobile-panel-toggle:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: -3px;
+  }
   .mobile-panel-toggle {
     display: inline-flex;
     align-items: center;
@@ -1628,8 +1591,7 @@ input[type="radio"] {
   .mermaid-host svg,
   .mermaid-host .flowchart-link.is-selected,
   .odometer__digit--rolling,
-  .odometer__slot--rolling::before,
-  .telemetry-matrix__sq--running {
+  .odometer__slot--rolling::before {
     animation: none !important;
     transition: none !important;
   }
