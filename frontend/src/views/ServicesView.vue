@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
+import { signedInAs } from '@/auth/session'
 import GroupForm from '@/components/GroupForm.vue'
 import IndexingFailureDialog from '@/components/IndexingFailureDialog.vue'
 import OdometerNumber from '@/components/OdometerNumber.vue'
@@ -58,9 +60,21 @@ const pollingError = ref('')
 const notice = ref('')
 const reindexNoticeServiceId = ref('')
 const failureService = ref<CatalogService | null>(null)
-const expandedIds = ref(new Set<string>())
-const expandedGroupIds = ref(new Set<string>())
-const seenGroupIds = ref(new Set<string>())
+interface CatalogPosition {
+  username: string | null
+  status: CatalogIndexingStatus | null
+  query: string
+  expanded: string[]
+  expandedGroups: string[]
+  knownGroups: string[]
+  top: number
+}
+const previous: CatalogPosition | undefined = window.history.state?.catalogPosition
+const position = previous?.username === signedInAs.value ? previous : undefined
+const expandedIds = ref(new Set<string>(position?.expanded))
+const expandedGroupIds = ref(new Set<string>(position?.expandedGroups))
+const seenGroupIds = ref(new Set<string>(position?.knownGroups))
+let restoreTop = position?.top
 
 const ACTIVE_INDEXING_STATUSES: ReadonlySet<CatalogIndexingStatus> = new Set([
   'PENDING',
@@ -70,7 +84,17 @@ const ACTIVE_INDEXING_STATUSES: ReadonlySet<CatalogIndexingStatus> = new Set([
 const NOTICE_DURATION_MS = 5_000
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 const activeCount = computed(() => services.value.filter((service) => service.active).length)
-const statusFilter = ref<CatalogIndexingStatus | null>(null)
+const statusFilter = ref<CatalogIndexingStatus | null>(position?.status ?? null)
+const searchQuery = ref(position?.query ?? '')
+const query = computed(() => searchQuery.value.trim().toLowerCase())
+const filtering = computed(() => Boolean(query.value || statusFilter.value))
+const filtersOpen = ref(false)
+
+function resetFilters() {
+  searchQuery.value = ''
+  statusFilter.value = null
+}
+
 const statusCounts = computed(() => {
   const counts = new Map<CatalogIndexingStatus, number>()
   for (const service of services.value) {
@@ -83,9 +107,13 @@ watch(statusCounts, counts => {
   if (statusFilter.value && !counts.has(statusFilter.value)) statusFilter.value = null
 })
 const tree = computed(() => {
-  if (!statusFilter.value) return buildCatalogTree(groups.value, services.value)
+  if (!filtering.value) return buildCatalogTree(groups.value, services.value)
   // Show matches even when their parent group is collapsed.
-  return { roots: [], ungrouped: services.value.filter(service => service.lastIndexingStatus === statusFilter.value) }
+  const matches = services.value.filter(service =>
+    (!statusFilter.value || service.lastIndexingStatus === statusFilter.value) &&
+    (service.name.toLowerCase().includes(query.value) || service.repositoryUrl.toLowerCase().includes(query.value)),
+  )
+  return { roots: [], ungrouped: matches }
 })
 const activeJobs = ref<IndexingJob[]>([])
 const activeJobByService = computed(() => {
@@ -139,6 +167,17 @@ provide(serviceTreeKey, {
   },
 })
 
+onBeforeRouteLeave((_to, from) => {
+  // On a pop navigation the browser already points at the destination entry.
+  const entry = window.history.state
+  if (entry?.current !== from.fullPath) return
+  const catalogPosition: CatalogPosition = {
+    username: signedInAs.value, status: statusFilter.value, query: searchQuery.value,
+    expanded: [...expandedIds.value], expandedGroups: [...expandedGroupIds.value],
+    knownGroups: [...seenGroupIds.value], top: window.scrollY,
+  }
+  window.history.replaceState({ ...entry, catalogPosition }, '')
+})
 onMounted(load)
 onBeforeUnmount(clearNotice)
 watch(formOpen, async (open) => {
@@ -175,6 +214,12 @@ async function load() {
     loadError.value = errorMessage(error, t('services.loadError'))
   } finally {
     loading.value = false
+  }
+  if (restoreTop !== undefined && !loadError.value) {
+    const top = restoreTop
+    restoreTop = undefined
+    await nextTick()
+    if (window.history.state?.current === '/services') window.scrollTo(0, top)
   }
 }
 
@@ -493,7 +538,7 @@ function errorMessage(error: unknown, fallback: string): string {
 </script>
 
 <template>
-  <section class="page-section" aria-labelledby="services-title">
+  <section class="page-section services-page" aria-labelledby="services-title">
     <div class="page-heading">
       <div>
         <h1 id="services-title">{{ t('services.title') }}</h1>
@@ -524,16 +569,26 @@ function errorMessage(error: unknown, fallback: string): string {
         <strong><OdometerNumber :value="activeCount" /></strong>
         <span>{{ t('services.activeInChat') }}</span>
       </div>
-      <div v-if="statusCounts.size" class="catalog-statuses" role="group" :aria-label="t('details.indexingStatus')">
+      <button class="text-button catalog-refresh" type="button" :disabled="loading"
+        :aria-label="t('services.refreshCatalog')" :title="t('services.refreshCatalog')" @click="load">
+        <span aria-hidden="true">↻</span><span>{{ t('services.refreshCatalog') }}</span>
+      </button>
+    </div>
+
+    <div v-if="services.length" class="catalog-tools">
+      <input v-model="searchQuery" type="search" :aria-label="t('services.search')"
+        :placeholder="t('services.searchPlaceholder')" />
+      <button class="button button--ghost catalog-filter-toggle" type="button"
+        aria-controls="catalog-statuses" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen">
+        {{ t('services.filters') }}<template v-if="statusFilter"> · {{ statusLabel(statusFilter) }}</template>
+      </button>
+      <div :class="{ 'catalog-statuses--open': filtersOpen }" id="catalog-statuses" class="catalog-statuses" role="group" :aria-label="t('details.indexingStatus')">
         <button v-for="[status, count] in statusCounts" :key="status" type="button"
           :value="status" :aria-pressed="statusFilter === status"
           @click="statusFilter = statusFilter === status ? null : status">
           {{ statusLabel(status) }} · {{ count }}
         </button>
       </div>
-      <button class="text-button" type="button" :disabled="loading" @click="load">
-        {{ t('services.refreshCatalog') }}
-      </button>
     </div>
 
     <p v-if="notice" class="success-banner" role="status">{{ notice }}</p>
@@ -572,6 +627,13 @@ function errorMessage(error: unknown, fallback: string): string {
       </button>
     </div>
 
+    <div v-else-if="filtering && !tree.ungrouped.length" class="empty-panel">
+      <h2 role="status">{{ t('services.noMatches') }}</h2>
+      <button class="button button--secondary" type="button" @click="resetFilters">
+        {{ t('services.resetFilters') }}
+      </button>
+    </div>
+
     <div v-else class="service-grid">
       <ServiceGroupNode v-for="node in tree.roots" :key="node.group.id" :node="node" />
 
@@ -581,6 +643,7 @@ function errorMessage(error: unknown, fallback: string): string {
           v-for="service in tree.ungrouped"
           :key="service.id"
           :service="service"
+          :show-group-path="filtering"
           :job="activeJobByService.get(service.id) ?? null"
           :expanded="isExpanded(service.id)"
           :busy="actionId === service.id"

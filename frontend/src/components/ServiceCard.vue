@@ -13,6 +13,7 @@ const props = defineProps<{
   service: CatalogService
   /** The run indexing this service right now, if any. */
   job: IndexingJob | null
+  showGroupPath?: boolean
   expanded: boolean
   /** This service is the one an action is running for. */
   busy: boolean
@@ -48,6 +49,7 @@ const indexingActionLabel = computed(() =>
   t(hasIndexedCommit.value ? 'services.fullReindex' : 'services.fullIndex'),
 )
 const projectionMessage = computed(() => {
+  if (props.service.architectureProjectionStatus === 'REINDEX_REQUIRED') return t('services.reindexRequired')
   const key = projectionAvailabilityMessageKey(props.service.architectureProjectionStatus)
   return key ? t(key) : ''
 })
@@ -66,37 +68,38 @@ function monogram(): string {
 <template>
   <article class="service-card" :class="{ 'service-card--open': expanded }">
     <div class="service-card__header">
-      <h2 class="service-card__heading">
-        <button
-          class="service-card__toggle"
-          type="button"
-          :aria-expanded="expanded"
+      <div class="service-card__heading">
+        <button class="service-card__toggle" type="button" :aria-expanded="expanded"
           :aria-controls="`service-body-${service.id}`"
-          :title="expanded ? t('services.hideDetails') : t('services.showDetails')"
-          @click="emit('toggle')"
-        >
+          :aria-label="`${t(expanded ? 'services.hideDetails' : 'services.showDetails')} · ${service.name}`"
+          :title="t(expanded ? 'services.hideDetails' : 'services.showDetails')" @click="emit('toggle')">
           <span class="service-card__chevron" aria-hidden="true"></span>
-          <span class="service-monogram" aria-hidden="true">{{ monogram() }}</span>
-          <span class="service-card__identity">
-            <span class="service-card__titleline">
-              <span class="service-card__name">{{ service.name }}</span>
-              <span v-if="!service.active" class="inactive-pill">{{ t('services.inactive') }}</span>
-            </span>
-            <span class="service-card__repo">{{ service.repositoryUrl }}</span>
-          </span>
-          <span class="service-card__summary">
-            <span v-if="summaryLine()">{{ summaryLine() }}</span>
-            <code class="service-card__branch">{{ service.indexedBranch }}</code>
-          </span>
         </button>
-      </h2>
+        <span class="service-monogram" aria-hidden="true">{{ monogram() }}</span>
+        <div class="service-card__identity">
+          <h2 class="service-card__titleline">
+            <RouterLink class="service-card__name" :to="`/services/${encodeURIComponent(service.id)}`"
+              :title="service.name">{{ service.name }}</RouterLink>
+            <span v-if="!service.active" class="inactive-pill">{{ t('services.inactive') }}</span>
+          </h2>
+          <span class="service-card__repo" :title="service.repositoryUrl">{{ service.repositoryUrl }}</span>
+          <span v-if="showGroupPath" class="service-card__path">
+            {{ service.groupPath ?? t('services.ungrouped') }}
+          </span>
+        </div>
+        <span class="service-card__summary">
+          <span v-if="summaryLine()">{{ summaryLine() }}</span>
+          <code class="service-card__branch">{{ service.indexedBranch }}</code>
+        </span>
+      </div>
       <StatusBadge
         :status="service.lastIndexingStatus"
         :interactive="isFailureStatus(service.lastIndexingStatus)"
         :hint="t('failure.badgeHint')"
         @select="emit('failure')"
       />
-      <span v-if="projectionMessage" class="mode-badge" role="status">
+      <span v-if="projectionMessage" class="mode-badge"
+        :class="{ 'mode-badge--warning': service.architectureProjectionStatus !== 'PENDING' }" role="status">
         {{ projectionMessage }}
       </span>
     </div>
@@ -136,9 +139,6 @@ function monogram(): string {
       </dl>
 
       <div class="service-card__footer">
-        <RouterLink class="button button--secondary" :to="`/services/${service.id}`">
-          {{ t('services.viewDetails') }}
-        </RouterLink>
         <button class="button button--ghost" type="button" @click="emit('edit')">
           {{ t('services.edit') }}
         </button>

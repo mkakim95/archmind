@@ -71,11 +71,36 @@ describe('ServicesView', () => {
     })])
     const wrapper = mount(ServicesView, { global })
     await flushPromises()
-    const failed = wrapper.get('.catalog-summary button[value=FAILED]')
+    const failed = wrapper.get('.catalog-statuses button[value=FAILED]')
     expect(failed.text()).toContain('1')
     await failed.trigger('click')
     expect(wrapper.findAll('.service-card__name').map(el => el.text())).toEqual(['Consumer'])
     await failed.trigger('click')
+    expect(wrapper.findAll('.service-card')).toHaveLength(2)
+  })
+
+  it('combines repository or name search with status and keeps the group path visible', async () => {
+    const group = serviceGroup({ id: 'group', name: 'Adapters', path: 'Platform / Adapters' })
+    vi.mocked(listServiceGroups).mockResolvedValue([group])
+    vi.mocked(listServices).mockResolvedValue([
+      catalogService({ id: 'source', name: 'Source', repositoryUrl: 'https://example.org/input',
+        groupId: group.id, groupPath: group.path, lastIndexingStatus: 'FAILED' }),
+      catalogService({ name: 'Input consumer' }),
+    ])
+    const wrapper = mount(ServicesView, { global })
+    await flushPromises()
+    const search = wrapper.get('input[type=search]')
+    await search.setValue('  INPUT ')
+    expect(wrapper.findAll('.service-card')).toHaveLength(2)
+    await wrapper.get('button[value=FAILED]').trigger('click')
+    const card = wrapper.get('.service-card')
+    expect(wrapper.findAll('.service-card')).toHaveLength(1)
+    expect(card.get('.service-card__header').text()).toContain(group.path)
+    expect(card.get('h2 a').attributes('href')).toBe('/services/source')
+    await search.setValue('unmatched')
+    expect(wrapper.text()).toContain('No matching services')
+    await buttonWithText(wrapper, 'Reset filters').trigger('click')
+    expect(wrapper.findAll('.group-node')).toHaveLength(1)
     expect(wrapper.findAll('.service-card')).toHaveLength(2)
   })
 

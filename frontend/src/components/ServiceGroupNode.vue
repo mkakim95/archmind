@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject } from 'vue'
+import { inject, ref } from 'vue'
 import ServiceCard from '@/components/ServiceCard.vue'
 import { serviceTreeKey } from '@/components/serviceTree'
 import type { GroupNode } from '@/lib/groups'
@@ -11,6 +11,21 @@ const { t } = useI18n()
 const tree = inject(serviceTreeKey)
 
 if (!tree) throw new Error('ServiceGroupNode requires a service tree context')
+
+const actions = ref<HTMLDetailsElement | null>(null)
+
+function closeActions() {
+  if (actions.value) actions.value.open = false
+}
+
+function handleActionsBlur(event: FocusEvent) {
+  if (!actions.value?.contains(event.relatedTarget as Node | null)) closeActions()
+}
+
+function dismissActions() {
+  actions.value?.querySelector('summary')?.focus()
+  closeActions()
+}
 
 function monogram(name: string): string {
   return name.slice(0, 1).toUpperCase()
@@ -52,17 +67,22 @@ function monogram(name: string): string {
           {{ t('groups.services', { count: node.totalServices }) }}
         </span>
       </span>
-      <span class="group-node__actions">
-        <button class="text-button" type="button" @click="tree!.addSubgroup(node.group)">
-          {{ t('groups.addSubgroup') }}
-        </button>
-        <button class="text-button" type="button" @click="tree!.editGroup(node.group)">
-          {{ t('groups.rename') }}
-        </button>
-        <button class="text-button text-button--danger" type="button" @click="tree!.deleteGroup(node.group)">
-          {{ t('groups.delete') }}
-        </button>
-      </span>
+      <details ref="actions" class="group-node__actions" name="catalog-group-actions"
+        @keydown.esc.stop="dismissActions" @focusout="handleActionsBlur">
+        <summary :aria-label="t('groups.actions', { name: node.group.name })"
+          :title="t('groups.actions', { name: node.group.name })">⋯</summary>
+        <div class="group-actions-list" @click="dismissActions">
+          <button class="text-button" type="button" @click="tree!.addSubgroup(node.group)">
+            {{ t('groups.addSubgroup') }}
+          </button>
+          <button class="text-button" type="button" @click="tree!.editGroup(node.group)">
+            {{ t('groups.rename') }}
+          </button>
+          <button class="text-button text-button--danger" type="button" @click="tree!.deleteGroup(node.group)">
+            {{ t('groups.delete') }}
+          </button>
+        </div>
+      </details>
     </div>
 
     <div

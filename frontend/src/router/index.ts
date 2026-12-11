@@ -93,7 +93,9 @@ const router = createRouter({
       redirect: '/chat',
     },
   ],
-  scrollBehavior() {
+  scrollBehavior(to) {
+    // The catalog restores its scroll after its async rows are rendered.
+    if (to.name === 'services' && window.history.state?.catalogPosition) return false
     return { top: 0 }
   },
 })
