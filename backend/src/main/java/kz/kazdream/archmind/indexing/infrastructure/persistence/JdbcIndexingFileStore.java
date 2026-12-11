@@ -355,6 +355,20 @@ public class JdbcIndexingFileStore implements IndexingFileStore {
     }
 
     @Override
+    public List<String> findActiveSnapshotInputs(UUID repositoryId) {
+        return jdbc.sql("""
+                        SELECT path FROM indexed_file
+                        WHERE repository_id = :repositoryId AND retired_at IS NULL
+                          AND parser_version LIKE :snapshotVersion
+                        ORDER BY path
+                        """)
+                .param("repositoryId", repositoryId)
+                .param("snapshotVersion", SNAPSHOT_VERSION_PREFIX + "%")
+                .query(String.class)
+                .list();
+    }
+
+    @Override
     public List<String> findActivePaths(UUID repositoryId) {
         return jdbc.sql("""
                         SELECT path FROM indexed_file

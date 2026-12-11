@@ -98,7 +98,7 @@ public class GroundedChatService implements GroundedChatUseCase {
                 command.serviceIds(),
                 properties.retrievalLimit(),
                 properties.maxContextCharacters(),
-                searchContext(turn.conversation())));
+                searchContext(turn.conversation()), command.responseLocale()));
         GroundingContext grounding = contextAssembler.assemble(
                 retrieved.results(), retrieved.paths(), command.serviceIds());
         List<RetrievalResult> allGrounded = grounding.results();
@@ -240,16 +240,18 @@ public class GroundedChatService implements GroundedChatUseCase {
         if (results.isEmpty()) {
             return AnswerMaterial.insufficient();
         }
-        Map<String, Set<UUID>> support = new LinkedHashMap<>();
+        record PassageKey(String text, String factKey) {}
+        Map<PassageKey, Set<UUID>> support = new LinkedHashMap<>();
         for (RetrievalResult result : results) {
             String sentence = GroundedAnswerComposer.sentence(result.content());
             if (!sentence.isBlank() && !result.evidence().isEmpty()) {
-                var ids = support.computeIfAbsent(sentence, ignored -> new LinkedHashSet<>());
+                var key = new PassageKey(sentence, result.requiresCompleteEvidence() ? result.key() : null);
+                var ids = support.computeIfAbsent(key, ignored -> new LinkedHashSet<>());
                 result.evidence().forEach(source -> ids.add(source.evidenceId()));
             }
         }
         List<CitedPassage> passages = support.entrySet().stream()
-                .map(entry -> new CitedPassage(entry.getKey(), List.copyOf(entry.getValue())))
+                .map(entry -> new CitedPassage(entry.getKey().text(), List.copyOf(entry.getValue())))
                 .toList();
         String text = GroundedAnswerComposer.join(passages);
         List<RetrievalEvidence> evidence = deduplicateEvidence(

@@ -19,6 +19,23 @@ public interface RepositoryContextCollector {
      */
     boolean accepts(String path);
 
+    /** Whether a change at this path can affect facts owned by other files. */
+    default boolean acceptsCompanion(String path) {
+        return false;
+    }
+
+    /** Whether the files collected so far declare a root that can depend on another file. */
+    default boolean hasSnapshotRoots() {
+        return false;
+    }
+
+    /** Offers an unchanged snapshot file only to collectors that resolve cross-file dependencies. */
+    default void addCompanion(IndexingFileInput file) {
+        if (acceptsCompanion(file.path())) {
+            add(file);
+        }
+    }
+
     /** Folds one accepted file into the facts collected so far. */
     void add(IndexingFileInput file);
 

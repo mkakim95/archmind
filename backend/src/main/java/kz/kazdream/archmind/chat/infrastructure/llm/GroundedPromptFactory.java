@@ -1,6 +1,7 @@
 package kz.kazdream.archmind.chat.infrastructure.llm;
 
 import kz.kazdream.archmind.chat.application.GroundedModelJsonSchema;
+import kz.kazdream.archmind.chat.application.GroundingItem;
 import kz.kazdream.archmind.chat.application.GroundedModelRequest;
 import kz.kazdream.archmind.settings.application.port.out.LlmProviderPrompt;
 import tools.jackson.core.JacksonException;
@@ -56,10 +57,15 @@ final class GroundedPromptFactory {
             GroundedModelRequest request,
             int maxOutputTokens) {
         PromptContent content = content(request);
+        String compositeInstructions = request.context().stream().anyMatch(GroundingItem::requiresCompleteEvidence)
+                ? "For items with requiresCompleteEvidence=true, cite every evidenceId of the item. "
+                        + "Describe contract declarations as declared behavior.\n"
+                : "";
         return new LlmProviderPrompt(
                 SYSTEM_INSTRUCTIONS_PREFIX
                         + EXPLICIT_JSON_OUTPUT_INSTRUCTION
                         + SYSTEM_INSTRUCTIONS_SUFFIX
+                        + compositeInstructions
                         + "\nJSON SCHEMA\n"
                         + content.schema(),
                 content.userMessage(),

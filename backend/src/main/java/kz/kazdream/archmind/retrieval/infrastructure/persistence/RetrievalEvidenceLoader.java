@@ -19,8 +19,7 @@ import org.springframework.stereotype.Component;
 @Component
 final class RetrievalEvidenceLoader {
 
-    private static final String EVIDENCE_TEMPLATE = """
-            SELECT DISTINCT %1$s AS owner_id,
+    static final String EVIDENCE_COLUMNS = """
                    evidence.id,
                    evidence.repository_id,
                    repository.display_name AS repository_name,
@@ -32,6 +31,10 @@ final class RetrievalEvidenceLoader {
                    evidence.commit_sha,
                    evidence.analyzer_name,
                    evidence.confidence
+            """;
+
+    private static final String EVIDENCE_TEMPLATE = """
+            SELECT DISTINCT %1$s AS owner_id, %4$s
             %2$s
             JOIN active_evidence evidence ON evidence.id = link.evidence_id
             JOIN source_repository repository ON repository.id = evidence.repository_id
@@ -60,7 +63,7 @@ final class RetrievalEvidenceLoader {
             JOIN active_code_chunk chunk ON chunk.id = link.chunk_id""",
             "chunk.id");
 
-    private static final RowMapper<RetrievalEvidence> EVIDENCE_MAPPER =
+    static final RowMapper<RetrievalEvidence> EVIDENCE_MAPPER =
             (rs, row) -> new RetrievalEvidence(
                     rs.getObject("id", UUID.class),
                     rs.getObject("repository_id", UUID.class),
@@ -114,7 +117,7 @@ final class RetrievalEvidenceLoader {
     }
 
     private static String sql(String ownerColumn, String fromClause, String filterColumn) {
-        return EVIDENCE_TEMPLATE.formatted(ownerColumn, fromClause, filterColumn);
+        return EVIDENCE_TEMPLATE.formatted(ownerColumn, fromClause, filterColumn, EVIDENCE_COLUMNS);
     }
 
     private record EvidenceRow(UUID ownerId, RetrievalEvidence evidence) {}

@@ -87,6 +87,65 @@ class HybridRetrievalServiceTest {
     }
 
     @Test
+    void passesTheExplicitResponseLanguageToTheContractInventory() {
+        RetrievalQueryPort queries = mock(RetrievalQueryPort.class);
+        var retrieval = new HybridRetrievalServiceTestBuilder(queries, mock(EmbeddingModelPort.class), properties(false)).build();
+        retrieval.retrieve(new RetrievalRequest("Какие каналы и сообщения объявлены в AsyncAPI?",
+                Set.of(SERVICE_ID), 5, 4096, "", "en-US"));
+        var requested = ArgumentCaptor.forClass(StructuredFactIntent.class);
+        verify(queries).findExactFacts(requested.capture(), any(), any(Integer.class));
+        assertThat(requested.getValue().contractFormat()).isEqualTo("AsyncAPI");
+        assertThat(requested.getValue().language()).isEqualTo("en");
+    }
+
+    @Test
+    void unqualifiedMessageInventoryRetainsOrdinaryRetrievalForRepositoriesWithoutContractFacts() {
+        RetrievalQueryPort queries = mock(RetrievalQueryPort.class);
+        var chunk = candidate("chunk:1", RetrievalResultType.TEXT_MATCH, 1, "source excerpt");
+        when(queries.searchText(any(), any(), any(Integer.class))).thenReturn(List.of(chunk));
+        var retrieval = new HybridRetrievalServiceTestBuilder(queries, mock(EmbeddingModelPort.class), properties(false)).build();
+
+        var answer = retrieval.retrieve(RetrievalRequest.defaults("Какие события получает приложение?", Set.of(SERVICE_ID)));
+        assertThat(answer.directStructuredAnswer()).isFalse();
+        assertThat(answer.results()).extracting(result -> result.content()).containsExactly("source excerpt");
+        var explicit = retrieval.retrieve(RetrievalRequest.defaults("What messages are declared in the AsyncAPI contract?", Set.of(SERVICE_ID)));
+        assertThat(explicit.directStructuredAnswer()).isTrue();
+        assertThat(explicit.results()).isEmpty();
+    }
+
+    @Test
+    void anOutgoingOnlyContractCannotAnswerAnIncomingQuestionFromUnrelatedSearchHits() {
+        RetrievalQueryPort queries = mock(RetrievalQueryPort.class);
+        var outgoing = candidate("node:send", RetrievalResultType.STRUCTURED_FACT, 1, "Declared SEND");
+        when(queries.findExactFacts(any(), any(), any(Integer.class))).thenAnswer(call -> {
+            StructuredFactIntent intent = call.getArgument(0);
+            return intent.identifier().equals("ANY") ? List.of(outgoing) : List.of();
+        });
+        var retrieval = new HybridRetrievalServiceTestBuilder(queries, mock(EmbeddingModelPort.class), properties(false)).build();
+        var response = retrieval.retrieve(RetrievalRequest.defaults("Which messages does the service receive?", Set.of(SERVICE_ID)));
+        assertThat(response.directStructuredAnswer()).isTrue();
+        assertThat(response.results()).isEmpty();
+        verify(queries, never()).searchText(any(), any(), any(Integer.class));
+    }
+
+    @Test
+    void skipsAnOversizeCompositeFactWithoutTruncatingItsFieldsOrLosingTheNextFact() {
+        RetrievalQueryPort queries = mock(RetrievalQueryPort.class);
+        var source = candidate("unused", RetrievalResultType.STRUCTURED_FACT, 1, "").evidence();
+        var large = new RetrievalCandidate("node:a", SERVICE_ID, RetrievalResultType.STRUCTURED_FACT, 1,
+                "source contract", "a".repeat(257), source, null, true);
+        var next = new RetrievalCandidate("node:b", SERVICE_ID, RetrievalResultType.STRUCTURED_FACT, 1,
+                "source contract", "Send Changed on resource.channel", source, null, true);
+        when(queries.findExactFacts(any(), any(), any(Integer.class))).thenReturn(List.of(large, next));
+        var retrieval = new HybridRetrievalServiceTestBuilder(queries, mock(EmbeddingModelPort.class), properties(false)).build();
+        var answer = retrieval.retrieve(new RetrievalRequest("Which messages does the service send?", Set.of(SERVICE_ID), 10, 256));
+        assertThat(answer.results()).singleElement().satisfies(result -> {
+            assertThat(result.content()).isEqualTo("Send Changed on resource.channel");
+            assertThat(result.evidence()).containsExactlyElementsOf(source);
+        });
+    }
+
+    @Test
     void keepsLegacyKafkaFactsAvailableWithoutProjectionReadiness() {
         RetrievalQueryPort queries = mock(RetrievalQueryPort.class);
         EmbeddingModelPort model = mock(EmbeddingModelPort.class);

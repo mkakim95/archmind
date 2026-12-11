@@ -29,7 +29,13 @@ public interface RetrievalQueryPort {
             String title,
             String content,
             List<RetrievalEvidence> evidence,
-            RetrievedRelation relation) {
+            RetrievedRelation relation,
+            boolean requiresCompleteEvidence) {
+
+        public RetrievalCandidate(String key, UUID serviceId, RetrievalResultType type, double rawScore,
+                String title, String content, List<RetrievalEvidence> evidence, RetrievedRelation relation) {
+            this(key, serviceId, type, rawScore, title, content, evidence, relation, false);
+        }
 
         public RetrievalCandidate {
             evidence = List.copyOf(evidence);

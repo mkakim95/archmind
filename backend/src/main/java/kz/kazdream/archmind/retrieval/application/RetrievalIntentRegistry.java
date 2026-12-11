@@ -14,9 +14,14 @@ public final class RetrievalIntentRegistry {
     }
 
     public RetrievalIntent recognize(String query) {
+        return recognize(query, null);
+    }
+
+    RetrievalIntent recognize(String query, StructuredFactIntent.Kind excluded) {
         return adapters.stream()
                 .map(adapter -> adapter.detect(query))
                 .flatMap(java.util.Optional::stream)
+                .filter(intent -> intent.directFact() == null || intent.directFact().kind() != excluded)
                 .sorted(Comparator.comparingInt(RetrievalIntentRegistry::priority))
                 .findFirst()
                 .orElseGet(RetrievalIntent::general);
@@ -24,6 +29,7 @@ public final class RetrievalIntentRegistry {
 
     static RetrievalIntentRegistry defaults() {
         return new RetrievalIntentRegistry(List.of(
+                new MessageOperationIntentRecognizer(),
                 new SimpleFactIntentRecognizer(),
                 new RussianFactIntentRecognizer(),
                 new EnglishFlowIntentRecognizer(),
@@ -32,7 +38,7 @@ public final class RetrievalIntentRegistry {
 
     private static int priority(RetrievalIntent intent) {
         return switch (intent.mode()) {
-            case DIRECT_FACT -> 0;
+            case DIRECT_FACT -> intent.directFact().kind() == StructuredFactIntent.Kind.MESSAGE_OPERATION ? -1 : 0;
             case FLOW_EXPLANATION -> 1;
             case GENERAL -> 2;
         };

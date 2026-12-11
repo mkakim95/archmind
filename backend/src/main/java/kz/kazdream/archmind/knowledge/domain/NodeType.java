@@ -8,6 +8,7 @@ public enum NodeType {
     API_ENDPOINT,
     KAFKA_TOPIC,
     KAFKA_EVENT,
+    MESSAGE_OPERATION,
     DATABASE,
     DATABASE_TABLE,
     CODE_SYMBOL

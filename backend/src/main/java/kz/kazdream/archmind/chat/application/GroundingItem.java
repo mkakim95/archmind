@@ -14,7 +14,8 @@ public record GroundingItem(
         String content,
         List<String> evidenceIds,
         List<GroundingSource> sources,
-        RetrievedRelation relation) {
+        RetrievedRelation relation,
+        boolean requiresCompleteEvidence) {
 
     public GroundingItem {
         evidenceIds = List.copyOf(evidenceIds);
@@ -40,6 +41,6 @@ public record GroundingItem(
                 content,
                 evidenceIds,
                 List.of(),
-                relation);
+                relation, false);
     }
 }

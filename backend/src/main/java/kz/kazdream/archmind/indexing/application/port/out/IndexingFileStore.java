@@ -11,6 +11,11 @@ import kz.kazdream.archmind.indexing.domain.technology.FileTechnologyDetection;
 
 public interface IndexingFileStore {
 
+    String SNAPSHOT_VERSION_PREFIX = "snapshot-sha256:";
+
+    /** Active declaration roots, including ones without extracted facts, and their supporting files. */
+    List<String> findActiveSnapshotInputs(UUID repositoryId);
+
     Optional<CurrentFile> findCurrent(UUID repositoryId, String path);
 
     /**

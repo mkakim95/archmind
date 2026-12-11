@@ -34,7 +34,14 @@ public class AnalyzerPipeline {
     }
 
     public String parserVersion(IndexingFileInput file) {
-        List<FileAnalyzer> selected = selected(file);
+        return parserVersion(selected(file, null));
+    }
+
+    public String parserVersion(IndexingFileInput file, RepositoryAnalysisContext context) {
+        return parserVersion(selected(file, context));
+    }
+
+    private String parserVersion(List<FileAnalyzer> selected) {
         if (selected.isEmpty()) {
             return "unsupported";
         }
@@ -64,13 +71,18 @@ public class AnalyzerPipeline {
     }
 
     public FileAnalysisResult analyze(IndexingFileInput file) {
-        return analyze(file, RepositoryAnalysisContext.empty());
+        RepositoryContextCollector collector = contextCollector();
+        if (!collector.acceptsCompanion(file.path())) {
+            return analyze(file, RepositoryAnalysisContext.empty());
+        }
+        collector.addCompanion(file);
+        return analyze(file, collector.build());
     }
 
     public FileAnalysisResult analyze(
             IndexingFileInput file,
             RepositoryAnalysisContext context) {
-        return FileAnalysisResult.merge(selected(file).stream()
+        return FileAnalysisResult.merge(selected(file, context).stream()
                 .map(analyzer -> analyzer.analyze(file, context))
                 .toList());
     }
@@ -95,11 +107,13 @@ public class AnalyzerPipeline {
         return collector.build();
     }
 
-    private List<FileAnalyzer> selected(IndexingFileInput file) {
+    private List<FileAnalyzer> selected(IndexingFileInput file, RepositoryAnalysisContext context) {
         if (file.isBinary()) {
             return List.of();
         }
-        return analyzers.stream().filter(analyzer -> analyzer.supports(file)).toList();
+        return analyzers.stream()
+                .filter(analyzer -> context == null ? analyzer.supports(file) : analyzer.supports(file, context))
+                .toList();
     }
 
     /**
@@ -112,6 +126,23 @@ public class AnalyzerPipeline {
         @Override
         public boolean accepts(String path) {
             return collectors.stream().anyMatch(collector -> collector.accepts(path));
+        }
+
+        @Override
+        public boolean acceptsCompanion(String path) {
+            return collectors.stream().anyMatch(collector -> collector.acceptsCompanion(path));
+        }
+
+        @Override
+        public boolean hasSnapshotRoots() {
+            return collectors.stream().anyMatch(RepositoryContextCollector::hasSnapshotRoots);
+        }
+
+        @Override
+        public void addCompanion(IndexingFileInput file) {
+            if (!file.isBinary()) {
+                collectors.forEach(collector -> collector.addCompanion(file));
+            }
         }
 
         @Override

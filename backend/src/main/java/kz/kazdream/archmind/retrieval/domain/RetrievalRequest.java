@@ -9,7 +9,13 @@ public record RetrievalRequest(
         Set<UUID> serviceIds,
         int limit,
         int maxContextCharacters,
-        String conversationContext) {
+        String conversationContext,
+        String responseLocale) {
+
+    public RetrievalRequest(String query, Set<UUID> serviceIds, int limit, int maxContextCharacters,
+            String conversationContext) {
+        this(query, serviceIds, limit, maxContextCharacters, conversationContext, "und");
+    }
 
     public RetrievalRequest(String query, Set<UUID> serviceIds, int limit, int maxContextCharacters) {
         this(query, serviceIds, limit, maxContextCharacters, "");
@@ -25,6 +31,7 @@ public record RetrievalRequest(
             throw new IllegalArgumentException("query must not be blank");
         }
         query = query.strip();
+        responseLocale = responseLocale == null ? "und" : responseLocale;
         if (serviceIds == null || serviceIds.isEmpty() || serviceIds.size() > 50
                 || serviceIds.stream().anyMatch(java.util.Objects::isNull)) {
             throw new IllegalArgumentException("between 1 and 50 serviceIds are required");

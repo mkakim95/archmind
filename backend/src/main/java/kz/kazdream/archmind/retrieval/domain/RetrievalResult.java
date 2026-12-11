@@ -11,7 +11,13 @@ public record RetrievalResult(
         String title,
         String content,
         List<RetrievalEvidence> evidence,
-        RetrievedRelation relation) {
+        RetrievedRelation relation,
+        boolean requiresCompleteEvidence) {
+
+    public RetrievalResult(String key, UUID serviceId, RetrievalResultType type, double score, String title,
+            String content, List<RetrievalEvidence> evidence, RetrievedRelation relation) {
+        this(key, serviceId, type, score, title, content, evidence, relation, false);
+    }
 
     public RetrievalResult {
         evidence = List.copyOf(evidence);

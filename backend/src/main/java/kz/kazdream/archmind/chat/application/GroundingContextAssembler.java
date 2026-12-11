@@ -48,10 +48,11 @@ public final class GroundingContextAssembler {
             List<RetrievalEvidence> evidence = result.evidence().stream()
                     .filter(item -> item.confidence() >= properties.minimumEvidenceConfidence())
                     .toList();
-            if (!evidence.isEmpty()) {
+            if (!evidence.isEmpty()
+                    && (!result.requiresCompleteEvidence() || evidence.size() == result.evidence().size())) {
                 grounded.add(new RetrievalResult(
                         result.key(), result.serviceId(), result.type(), result.score(),
-                        result.title(), result.content(), evidence, result.relation()));
+                        result.title(), result.content(), evidence, result.relation(), result.requiresCompleteEvidence()));
             }
         }
         return List.copyOf(grounded);

@@ -112,6 +112,18 @@ class GroundedChatServiceTest {
     }
 
     @Test
+    void rejectsACompositeStatementWithOnlyPartOfItsEvidenceAboveThreshold() {
+        var result = new RetrievalResult("node:1", ORDERS, RetrievalResultType.STRUCTURED_FACT, 1,
+                "Contract", "Declared message", List.of(evidence(ORDERS, 1, "a"), evidence(ORDERS, 0.4, "a")), null, true);
+        when(retrieval.retrieve(any())).thenReturn(new HybridRetrievalResponse("inventory", true, 16, List.of(result)));
+        var answer = chat.ask(new ChatCommand(null, "Which messages does the service send?", Set.of(ORDERS)));
+        assertThat(answer.status()).isEqualTo(ChatAnswerStatus.INSUFFICIENT_DATA);
+        assertThat(answer.passages()).isEmpty();
+        assertThat(answer.evidence()).isEmpty();
+        verify(model, never()).answer(any());
+    }
+
+    @Test
     void usesThePreviousSubjectForSearchAndRequiresFreshCitationsOnFollowUp() {
         var prior = new ConversationTurn("Which event is published?", "The event is resource.changed.");
         when(history.start(eq(SESSION_ID), any(), any(), any()))

@@ -66,6 +66,26 @@ class GroundedAnswerValidatorTest {
         assertThat(result.evidence()).containsExactly(evidence);
     }
 
+    @Test
+    void requiresAllSourcesOfTheCompositeOperationUsedByAClaim() {
+        var operation = evidence();
+        var definition = evidence();
+        var unrelated = evidence();
+        String a = operation.evidenceId().toString();
+        String b = definition.evidenceId().toString();
+        String c = unrelated.evidenceId().toString();
+        var incoming = new GroundingItem("first", SERVICE_ID, "service", "STRUCTURED_FACT", 1,
+                "Contract", "Receive Changed", List.of(a, b), List.of(), null, true);
+        var outgoing = new GroundingItem("second", SERVICE_ID, "service", "STRUCTURED_FACT", 1,
+                "Contract", "Send Completed", List.of(a, c), List.of(), null, true);
+        var complete = new GroundedClaim("Receive Changed", List.of(a, b), null);
+        var incomplete = new GroundedClaim("Send Completed", List.of(a), null);
+        var result = new GroundedAnswerValidator().validate(new GroundedModelResponse(List.of(incomplete, complete)),
+                List.of(incoming, outgoing), Map.of(a, operation, b, definition, c, unrelated));
+        assertThat(result.claims()).containsExactly(complete);
+        assertThat(result.evidence()).containsExactly(operation, definition);
+    }
+
     private static RetrievalEvidence evidence() {
         return new RetrievalEvidence(
                 UUID.randomUUID(),

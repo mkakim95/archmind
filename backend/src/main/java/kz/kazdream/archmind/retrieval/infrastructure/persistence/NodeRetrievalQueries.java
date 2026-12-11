@@ -1,9 +1,11 @@
 package kz.kazdream.archmind.retrieval.infrastructure.persistence;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import kz.kazdream.archmind.retrieval.application.StructuredFactIntent;
 import kz.kazdream.archmind.retrieval.application.port.out.RetrievalQueryPort.RetrievalCandidate;
 import kz.kazdream.archmind.retrieval.domain.RetrievalEvidence;
 import kz.kazdream.archmind.retrieval.domain.RetrievalResultType;
@@ -30,11 +32,17 @@ final class NodeRetrievalQueries {
                     rs.getString("stable_key"));
 
     private final JdbcClient jdbc;
+    private final MessageOperationQueries operations;
     private final RetrievalEvidenceLoader evidenceLoader;
 
     NodeRetrievalQueries(JdbcClient jdbc, RetrievalEvidenceLoader evidenceLoader) {
         this.jdbc = jdbc;
+        this.operations = new MessageOperationQueries(jdbc);
         this.evidenceLoader = evidenceLoader;
+    }
+
+    List<RetrievalCandidate> findMessageOperations(StructuredFactIntent intent, Set<UUID> serviceIds, int limit) {
+        return operations.inventory(intent, serviceIds, limit);
     }
 
     List<RetrievalCandidate> findNodes(String query, Set<UUID> serviceIds, int limit) {
@@ -64,11 +72,14 @@ final class NodeRetrievalQueries {
                 .param("limit", limit)
                 .query(NODE_MAPPER)
                 .list();
-        Map<UUID, List<RetrievalEvidence>> evidence = evidenceLoader.forNodes(
-                rows.stream().map(NodeRow::id).toList());
-        return rows.stream()
+        List<NodeRow> ordinary = rows.stream().filter(row -> !row.isMessageOperation()).toList();
+        List<UUID> operationIds = rows.stream().filter(NodeRow::isMessageOperation).map(NodeRow::id).toList();
+        Map<UUID, List<RetrievalEvidence>> evidence = evidenceLoader.forNodes(ordinary.stream().map(NodeRow::id).toList());
+        var candidates = new ArrayList<>(operations.matchingNodes(operationIds, serviceIds, NODE_SCORE));
+        ordinary.stream()
                 .map(row -> candidate(row, evidence.getOrDefault(row.id(), List.of())))
-                .toList();
+                .forEach(candidates::add);
+        return List.copyOf(candidates);
     }
 
     private static RetrievalCandidate candidate(NodeRow row, List<RetrievalEvidence> evidence) {
@@ -88,5 +99,9 @@ final class NodeRetrievalQueries {
             String serviceName,
             String nodeType,
             String displayName,
-            String stableKey) {}
+            String stableKey) {
+        boolean isMessageOperation() {
+            return "MESSAGE_OPERATION".equals(nodeType);
+        }
+    }
 }

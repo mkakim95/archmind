@@ -39,6 +39,12 @@ public record IndexingProgress(
         return new IndexingProgress(totalFiles, 0, 0, 0, 0);
     }
 
+    /** Includes unchanged files newly discovered to own evidence for the changed snapshot. */
+    public IndexingProgress additionalFiles(int count) {
+        return new IndexingProgress(totalFiles + count, processedFiles, skippedFiles, deletedFiles,
+                failedFiles, excludedFiles, contextTotalFiles, contextReadFiles);
+    }
+
     public IndexingProgress processed() {
         return new IndexingProgress(totalFiles, processedFiles + 1, skippedFiles, deletedFiles,
                 failedFiles, excludedFiles, contextTotalFiles, contextReadFiles);

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -62,6 +63,18 @@ public class HybridRetrievalService implements HybridRetrievalUseCase {
     @Override
     public HybridRetrievalResponse retrieve(RetrievalRequest request) {
         RetrievalIntent intent = intents.recognize(request.query());
+        if (intent.directFact() != null && intent.directFact().kind() == StructuredFactIntent.Kind.MESSAGE_OPERATION) {
+            var requested = intent.directFact();
+            String language = Locale.forLanguageTag(request.responseLocale()).getLanguage();
+            var inventory = new StructuredFactIntent(requested.kind(), requested.identifier(),
+                    language.equals("en") || language.equals("ru") ? language : requested.language(), requested.contractFormat());
+            var facts = queries.findExactFacts(inventory, request.serviceIds(), request.limit());
+            if (!facts.isEmpty() || inventory.contractFormat() != null || hasOtherDirections(inventory, request)) {
+                return response(request, facts, true, List.of(), null, null);
+            }
+            // Unqualified message questions also apply to repositories with no contract declarations.
+            intent = intents.recognize(request.query(), StructuredFactIntent.Kind.MESSAGE_OPERATION);
+        }
         if (intent.mode() == RetrievalIntent.Mode.DIRECT_FACT) {
             StructuredFactIntent direct = intent.directFact();
             if (direct.kind() == StructuredFactIntent.Kind.API_CALLER
@@ -117,6 +130,12 @@ public class HybridRetrievalService implements HybridRetrievalUseCase {
         return response(request, candidates, false, List.of(), null, null);
     }
 
+    private boolean hasOtherDirections(StructuredFactIntent inventory, RetrievalRequest request) {
+        if (inventory.identifier().equals("ANY")) return false;
+        var anyDirection = new StructuredFactIntent(inventory.kind(), "ANY", inventory.language(), inventory.contractFormat());
+        return !queries.findExactFacts(anyDirection, request.serviceIds(), 1).isEmpty();
+    }
+
     private HybridRetrievalResponse response(
             RetrievalRequest request,
             List<RetrievalCandidate> candidates,
@@ -140,6 +159,9 @@ public class HybridRetrievalService implements HybridRetrievalUseCase {
                 break;
             }
             int remaining = request.maxContextCharacters() - characters;
+            if (candidate.requiresCompleteEvidence && candidate.content().length() > remaining) {
+                continue;
+            }
             String content = truncate(candidate.content(), remaining);
             if (content.isEmpty()) {
                 break;
@@ -173,6 +195,7 @@ public class HybridRetrievalService implements HybridRetrievalUseCase {
     private static final class Accumulator {
         private final String key;
         private final java.util.UUID serviceId;
+        private final boolean requiresCompleteEvidence;
         private String title;
         private String content;
         private final kz.kazdream.archmind.retrieval.domain.RetrievedRelation relation;
@@ -184,6 +207,7 @@ public class HybridRetrievalService implements HybridRetrievalUseCase {
 
         private Accumulator(RetrievalCandidate first) {
             this.key = first.key();
+            this.requiresCompleteEvidence = first.requiresCompleteEvidence();
             this.serviceId = first.serviceId();
             this.title = first.title();
             this.content = first.content();
@@ -249,7 +273,8 @@ public class HybridRetrievalService implements HybridRetrievalUseCase {
                     title,
                     boundedContent,
                     List.copyOf(evidence.values()),
-                    relation);
+                    relation,
+                    requiresCompleteEvidence);
         }
     }
 }

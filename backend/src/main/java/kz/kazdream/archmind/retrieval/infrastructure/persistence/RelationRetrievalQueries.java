@@ -69,6 +69,7 @@ final class RelationRetrievalQueries {
             case TABLE_WRITER -> "WRITES_TABLE";
             case API_EXPOSURE -> "EXPOSES_API";
             case API_CALLER -> "CALLS_HTTP";
+            case MESSAGE_OPERATION -> throw new IllegalArgumentException("Message operations are node facts");
         };
         List<RelationRow> rows = jdbc.sql(SELECT_RELATION + """
                           AND relation.relation_type = :relationType

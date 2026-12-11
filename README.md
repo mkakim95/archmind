@@ -912,6 +912,42 @@ analysis status and are never guessed from broad method-name or URL patterns.
 Spring RestClient and Spring HTTP interfaces are also registry-visible but are
 not yet supported extractors.
 
+## AsyncAPI contracts in chat
+
+Select a service in chat and ask “Which messages does the application receive
+and on which channels?” ArchMind reads the indexed AsyncAPI contract even when
+there is no analyzer for the application's programming language. Answers list
+declared operations and link to their supporting lines at an immutable commit.
+After upgrading an existing index, run a full reindex to discover contracts
+that predate this analyzer. Subsequent changes to referenced files are picked
+up by incremental indexing.
+
+The analyzer reads AsyncAPI 2.6 and 3.x in YAML and JSON. Directions use the
+application's perspective. In 2.6, `publish` means the application receives
+and `subscribe` means it sends. In 3.x, the operation specifies `send` or
+`receive`. Explicit request/reply declarations identify the reply direction
+separately. A 3.x channel has a local identifier and an optional address.
+Messages declared on a channel can appear in the contract inventory even
+when no operation selects them. Their direction is then unknown.
+
+References can point into the same file or to a relative file in the same
+repository snapshot. An operation and a message defined in different files
+each contribute their own source location. A missing definition leaves that
+part of the answer unknown. Matching channel names across contracts do not
+establish a connection between services.
+
+Use a single document per YAML file. The analyzer skips documents that use
+YAML anchors, aliases or merge keys, and resolves local references only in
+`.yaml`, `.yml` and `.json` files. To bound indexing work, each contract
+has an expansion budget and a ceiling of 4,096 facts. Exceeding either
+limit skips that contract and logs its path.
+
+The integration test exercises full indexing, a change to a referenced file,
+its deletion, and chat history. Run `./mvnw -Dtest=AsyncApiChatIT test` with
+`FACT_TEST_DB_URL`, `FACT_TEST_DB_USER` and `FACT_TEST_DB_PASSWORD` pointing
+to a dedicated PostgreSQL database with pgvector available. Flyway applies
+the schema and each test transaction rolls back its data.
+
 ## Event, data-access, and configuration analysis
 
 The event/data analyzer recognizes Spring `KafkaTemplate`/`KafkaOperations`,

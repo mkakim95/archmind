@@ -22,8 +22,15 @@ public final class GroundedAnswerValidator {
 
         Map<String, GroundingItem> relations = new HashMap<>();
         Map<String, Set<String>> itemEvidence = new HashMap<>();
+        Map<String, List<Set<String>>> requiredGroups = new HashMap<>();
         for (GroundingItem item : context) {
-            itemEvidence.put(item.id(), Set.copyOf(item.evidenceIds()));
+            Set<String> group = Set.copyOf(item.evidenceIds());
+            itemEvidence.put(item.id(), group);
+            if (item.requiresCompleteEvidence()) {
+                for (String id : group) {
+                    requiredGroups.computeIfAbsent(id, ignored -> new ArrayList<>()).add(group);
+                }
+            }
             if (item.relation() != null) {
                 relations.put(item.relation().id(), item);
             }
@@ -40,6 +47,9 @@ public final class GroundedAnswerValidator {
             if (citationIds.stream().anyMatch(id -> !suppliedEvidence.containsKey(id))) {
                 continue;
             }
+            if (!requiredGroups.isEmpty() && !hasCompleteGroups(Set.copyOf(citationIds), requiredGroups)) {
+                continue;
+            }
             if (!validRelationClaim(claim.relation(), citationIds, relations, itemEvidence)) {
                 continue;
             }
@@ -53,6 +63,14 @@ public final class GroundedAnswerValidator {
             citationIds.forEach(id -> cited.putIfAbsent(id, suppliedEvidence.get(id)));
         }
         return new ValidationResult(accepted, List.copyOf(cited.values()));
+    }
+
+    private static boolean hasCompleteGroups(Set<String> cited, Map<String, List<Set<String>>> requiredGroups) {
+        for (String id : cited) {
+            var groups = requiredGroups.get(id);
+            if (groups != null && groups.stream().noneMatch(cited::containsAll)) return false;
+        }
+        return true;
     }
 
     private static boolean validText(GroundedClaim claim) {

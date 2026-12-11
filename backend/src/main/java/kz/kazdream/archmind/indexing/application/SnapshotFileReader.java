@@ -71,8 +71,8 @@ final class SnapshotFileReader {
         });
     }
 
-    void readFiles(int prefetchWindow, BiConsumer<String, String> consumer) {
-        readPrefetched(paths(), prefetchWindow, this::content, consumer);
+    void readFiles(List<String> paths, int prefetchWindow, BiConsumer<String, String> consumer) {
+        readPrefetched(paths, prefetchWindow, this::content, consumer);
     }
 
     private void retain(String path, String content) {

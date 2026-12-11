@@ -43,6 +43,9 @@ public class JdbcRetrievalQueryAdapter implements RetrievalQueryPort {
     @Override
     public List<RetrievalCandidate> findExactFacts(
             StructuredFactIntent intent, Set<UUID> serviceIds, int limit) {
+        if (intent.kind() == StructuredFactIntent.Kind.MESSAGE_OPERATION) {
+            return nodes.findMessageOperations(intent, serviceIds, limit);
+        }
         return relations.findExactFacts(intent, serviceIds, limit);
     }
 

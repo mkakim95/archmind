@@ -77,7 +77,8 @@ public final class GroundedAnswerComposer {
                     result.content(),
                     evidenceIds,
                     sources,
-                    result.relation());
+                    result.relation(),
+                    result.requiresCompleteEvidence());
         }).toList();
         GroundedModelResponse generated =
                 model.answer(new GroundedModelRequest(question, responseLocale, context, paths, conversation));

@@ -21,6 +21,11 @@ public interface FileAnalyzer {
 
     boolean supports(IndexingFileInput file);
 
+    /** A declaration may use evidence from other files in the prepared repository context. */
+    default boolean supports(IndexingFileInput file, RepositoryAnalysisContext context) {
+        return supports(file);
+    }
+
     FileAnalysisResult analyze(IndexingFileInput file);
 
     default FileAnalysisResult analyze(

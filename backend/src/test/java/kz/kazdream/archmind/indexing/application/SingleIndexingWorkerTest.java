@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,6 +30,7 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import kz.kazdream.archmind.analysis.asyncapi.AsyncApiFileAnalyzer;
 import kz.kazdream.archmind.source.application.port.in.SourceChangeDataPort;
 import kz.kazdream.archmind.source.application.port.in.SourceSnapshotDataPort;
 import kz.kazdream.archmind.source.application.port.out.SourceClientException;
@@ -94,7 +96,6 @@ class SingleIndexingWorkerTest {
         snapshots = mock(SourceSnapshotDataPort.class);
         analyzers = mock(AnalyzerPipeline.class);
         technologies = mock(TechnologyDetectionPipeline.class);
-        when(analyzers.prepareContext(any())).thenReturn(RepositoryAnalysisContext.empty());
         when(technologies.detectorVersion(any())).thenReturn("unsupported");
         when(technologies.detect(any())).thenAnswer(invocation -> {
             IndexingFileInput file = invocation.getArgument(0);
@@ -164,7 +165,7 @@ class SingleIndexingWorkerTest {
                         changed(SourceChangeType.MODIFIED, "src/Same.java", "src/Same.java", "class Same {}"),
                         changed(SourceChangeType.DELETED, "src/Old.java", "src/Old.java", null),
                         changed(SourceChangeType.RENAMED, "src/A.java", "src/B.java", "class B {}"))));
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
         when(files.findCurrent(job.repositoryId(), "src/Same.java"))
@@ -194,6 +195,110 @@ class SingleIndexingWorkerTest {
     }
 
     @Test
+    void changingOrRemovingAReferencedMessageReplacesEvidenceInTheUnchangedContract() {
+        String contract = """
+                asyncapi: 2.6.0
+                info: {title: Fixture, version: '1'}
+                channels:
+                  updates:
+                    publish:
+                      operationId: publishUpdate
+                      message:
+                        $ref: './messages.yaml#/update'
+                """;
+        String oldMessages = "update: {name: OldUpdate, payload: {type: object}}";
+        String newMessages = "update: {name: NewUpdate, payload: {type: object}}";
+        analyzers = new AnalyzerPipeline(List.of(new SourceTextFileAnalyzer(), new AsyncApiFileAnalyzer()));
+        worker = worker(DataSize.ofMegabytes(1));
+        IndexingJob full = job(IndexingJobType.FULL, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                null, "9".repeat(40));
+        IndexingJob restored = withCommit(full, full.targetCommitSha(), BEFORE);
+        IndexingJob change = withCommit(full, BEFORE, AFTER);
+        IndexingJob removal = withCommit(full, AFTER, "c".repeat(40));
+        when(lifecycle.claimNext()).thenReturn(Optional.of(full), Optional.of(restored), Optional.of(change),
+                Optional.of(removal));
+        Map<String, FileAnalysisResult> active = new HashMap<>();
+        Map<String, IndexingFileStore.CurrentFile> current = new HashMap<>();
+        Map<String, String> evidenceCommits = new HashMap<>();
+        when(files.findActiveSnapshotInputs(any())).thenAnswer(call -> current.keySet().stream()
+                .filter(path -> current.get(path).parserVersion().startsWith(IndexingFileStore.SNAPSHOT_VERSION_PREFIX))
+                .toList());
+        when(files.findCurrent(any(), anyString())).thenAnswer(call ->
+                Optional.ofNullable(current.get(call.getArgument(1))));
+        when(files.replace(any(), any(), any(), any(), anyString(), any(), any(), anyString(), any()))
+                .thenAnswer(call -> {
+                    IndexingFileInput input = call.getArgument(1);
+                    current.put(input.path(), new IndexingFileStore.CurrentFile(
+                            UUID.randomUUID(), input.contentHash(), call.getArgument(4)));
+                    active.put(input.path(), call.getArgument(5));
+                    evidenceCommits.put(input.path(), input.commitSha());
+                    return new IndexingFileStore.FileReplacement(current.get(input.path()).id(), 0);
+                });
+        String oversizedExpansion = "update:\n  oneOf:\n" + "    - {name: Alternative}\n".repeat(4097);
+        when(snapshots.load(any(), eq(full.targetCommitSha()))).thenReturn(SourceRepositorySnapshot.streamed(
+                new SourceCommit(full.targetCommitSha(), NOW, NOW), List.of("contract.yml", "messages.yaml"),
+                path -> path.equals("contract.yml") ? contract : oversizedExpansion));
+        when(snapshots.load(any(), eq(BEFORE))).thenReturn(SourceRepositorySnapshot.streamed(
+                new SourceCommit(BEFORE, NOW, NOW), List.of("contract.yml", "messages.yaml"),
+                path -> path.equals("contract.yml") ? contract : oldMessages));
+        when(snapshots.load(any(), eq(AFTER))).thenReturn(SourceRepositorySnapshot.streamed(
+                new SourceCommit(AFTER, NOW, NOW), List.of("contract.yml", "messages.yaml", "unrelated.txt", "other.yml"),
+                path -> {
+                    assertThat(path).isIn("contract.yml", "other.yml");
+                    return path.equals("contract.yml") ? contract : "settings: true";
+                }));
+        when(snapshots.load(any(), eq(removal.targetCommitSha()))).thenReturn(SourceRepositorySnapshot.streamed(
+                new SourceCommit(removal.targetCommitSha(), NOW, NOW), List.of("contract.yml"), path -> contract));
+        when(changes.load(any())).thenReturn(new SourceChangeSet(event(restored), new SourceCommit(BEFORE, NOW, NOW),
+                List.of(changed(SourceChangeType.MODIFIED, "messages.yaml", "messages.yaml", oldMessages))),
+                new SourceChangeSet(event(change), new SourceCommit(AFTER, NOW, NOW),
+                List.of(changed(SourceChangeType.MODIFIED, "messages.yaml", "messages.yaml", newMessages))),
+                new SourceChangeSet(event(removal), new SourceCommit(removal.targetCommitSha(), NOW, NOW),
+                        List.of(changed(SourceChangeType.DELETED, "messages.yaml", "messages.yaml", null))));
+
+        worker.runOne();
+        assertThat(active.get("contract.yml").nodes()).isEmpty();
+        assertThat(active.get("messages.yaml").nodes()).isEmpty();
+        worker.runOne();
+        assertThat(active.get("contract.yml").nodes()).isNotEmpty()
+                .allMatch(node -> node.attributesJson().contains("OldUpdate"));
+        String oldKey = active.get("contract.yml").nodes().getFirst().stableKey();
+        worker.runOne();
+        assertThat(evidenceCommits).containsEntry("contract.yml", AFTER).containsEntry("messages.yaml", AFTER);
+        assertThat(active).doesNotContainKey("other.yml");
+        var declarations = active.get("contract.yml").nodes();
+        assertThat(declarations).isNotEmpty().allMatch(node -> node.attributesJson().contains("NewUpdate"));
+        var changedKey = declarations.getFirst().stableKey();
+        assertThat(changedKey).isNotEqualTo(oldKey);
+        assertThat(active.get("messages.yaml").nodes()).isNotEmpty().allMatch(node ->
+                node.stableKey().equals(changedKey) && node.evidence().startLine() == 1);
+        worker.runOne();
+        verify(files).deletePath(removal.serviceId(), removal.repositoryId(), "messages.yaml", NOW);
+        assertThat(active.get("contract.yml").nodes()).isNotEmpty().allMatch(node ->
+                !node.stableKey().equals(changedKey) && node.attributesJson().contains("\"messageName\":null"));
+    }
+
+    @Test
+    void ordinaryYamlChangeWithoutAnIndexedContractStaysOnTheIncrementalPath() {
+        IndexingJob job = job(IndexingJobType.INCREMENTAL);
+        analyzers = new AnalyzerPipeline(List.of(new SourceTextFileAnalyzer(), new AsyncApiFileAnalyzer()));
+        worker = worker(DataSize.ofMegabytes(1));
+        when(lifecycle.claimNext()).thenReturn(Optional.of(job));
+        when(changes.load(any())).thenReturn(new SourceChangeSet(event(job), new SourceCommit(AFTER, NOW, NOW),
+                List.of(changed(SourceChangeType.ADDED, "ordinary.yml", "ordinary.yml", "name: fixture"))));
+
+        worker.runOne();
+
+        verify(snapshots, never()).load(any(), anyString());
+        verify(lifecycle).embeddingPending(eq(job), argThat(progress -> progress.processedFiles() == 1));
+    }
+
+    private static IndexingJob withCommit(IndexingJob base, String before, String after) {
+        return job(before == null ? IndexingJobType.FULL : IndexingJobType.INCREMENTAL,
+                base.serviceId(), base.repositoryId(), base.branchId(), before, after);
+    }
+
+    @Test
     void parserVersionChangeForcesReanalysisEvenWhenContentHashMatches() {
         IndexingJob job = job(IndexingJobType.INCREMENTAL);
         when(lifecycle.claimNext()).thenReturn(Optional.of(job));
@@ -205,7 +310,7 @@ class SingleIndexingWorkerTest {
                         "src/App.java",
                         "src/App.java",
                         "class App {}"))));
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@2");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@2");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
         RepositoryAnalysisContext persistedContext = new RepositoryAnalysisContext(
                 Map.of("messaging.topic", "orders.persisted"), Map.of(), Map.of());
@@ -240,7 +345,7 @@ class SingleIndexingWorkerTest {
                         UUID.randomUUID(),
                         AnalyzerPipeline.sha256("class Same {}"),
                         "pipeline@1;technology=unsupported")));
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
 
         worker.runOne();
@@ -263,7 +368,7 @@ class SingleIndexingWorkerTest {
                 "src/Three.java", "class Three {}")));
         when(files.findActivePaths(job.repositoryId())).thenReturn(List.of());
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
 
         assertThat(worker.runOne()).isTrue();
@@ -291,7 +396,7 @@ class SingleIndexingWorkerTest {
         when(analyzers.contextCollector()).thenReturn(acceptingCollector(path -> true));
         when(files.findActivePaths(job.repositoryId())).thenReturn(List.of());
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
         worker = worker(
                 DataSize.ofMegabytes(16),
@@ -363,7 +468,7 @@ class SingleIndexingWorkerTest {
                 }));
         when(files.findActivePaths(job.repositoryId())).thenReturn(List.of());
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
 
         assertThat(worker.runOne()).isTrue();
@@ -376,7 +481,7 @@ class SingleIndexingWorkerTest {
         when(snapshots.load(job.repository(), AFTER)).thenReturn(snapshot(snapshotFiles));
         when(files.findActivePaths(job.repositoryId())).thenReturn(List.of());
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
         when(analyzers.contextCollector())
                 .thenReturn(acceptingCollector(path -> path.endsWith(".java")));
@@ -415,7 +520,7 @@ class SingleIndexingWorkerTest {
                 }));
         when(files.findActivePaths(job.repositoryId())).thenReturn(List.of());
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
         when(jobs.heartbeat(eq(job.id()), any(), any())).thenReturn(false, true);
         worker = worker(
@@ -450,7 +555,7 @@ class SingleIndexingWorkerTest {
         when(files.findActivePaths(job.repositoryId()))
                 .thenReturn(List.of("src/App.java", "web/package-lock.json"));
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
         worker = worker(
                 DataSize.ofMegabytes(16),
@@ -482,7 +587,7 @@ class SingleIndexingWorkerTest {
         when(files.findActivePaths(job.repositoryId())).thenReturn(List.of());
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
         when(files.deletePath(any(), any(), anyString(), any())).thenReturn(true);
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
         worker = worker(
                 DataSize.ofMegabytes(16),
@@ -508,7 +613,7 @@ class SingleIndexingWorkerTest {
                 "src/Three.java", "class Three {}")));
         when(files.findActivePaths(job.repositoryId())).thenReturn(List.of());
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenAnswer(invocation -> {
             IndexingFileInput file = invocation.getArgument(0);
             if (file.path().equals("src/Unparseable.java")) {
@@ -541,7 +646,7 @@ class SingleIndexingWorkerTest {
                 "src/Four.java", "class Four {}")));
         when(files.findActivePaths(job.repositoryId())).thenReturn(List.of());
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any()))
                 .thenThrow(new IllegalStateException("analyzer is broken, token=fixture-secret"));
         worker = worker(
@@ -573,7 +678,7 @@ class SingleIndexingWorkerTest {
                 "src/Two.java", "class Two {}")));
         when(files.findActivePaths(job.repositoryId())).thenReturn(List.of());
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any()))
                 .thenThrow(new TransientDataAccessResourceException("connection reset"));
         worker = worker(
@@ -606,7 +711,7 @@ class SingleIndexingWorkerTest {
                                 "{\"lockfileVersion\":3}"))));
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
         when(files.deletePath(any(), any(), anyString(), any())).thenReturn(true);
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
         worker = worker(
                 DataSize.ofMegabytes(16),
@@ -677,7 +782,7 @@ class SingleIndexingWorkerTest {
                         "src/App.java",
                         "src/App.java",
                         "class App {}"))));
-        when(analyzers.parserVersion(any())).thenReturn("pipeline@1");
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
         when(files.findCurrent(job.repositoryId(), "src/App.java")).thenReturn(Optional.empty());
         org.mockito.Mockito.doThrow(new TransientDataAccessResourceException(
@@ -795,9 +900,12 @@ class SingleIndexingWorkerTest {
     }
 
     private static IndexingJob job(IndexingJobType type) {
-        UUID serviceId = UUID.randomUUID();
-        UUID repositoryId = UUID.randomUUID();
-        UUID branchId = UUID.randomUUID();
+        return job(type, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                type == IndexingJobType.INCREMENTAL ? BEFORE : null, AFTER);
+    }
+
+    private static IndexingJob job(IndexingJobType type, UUID serviceId, UUID repositoryId,
+                                   UUID branchId, String before, String after) {
         return new IndexingJob(
                 UUID.randomUUID(),
                 UUID.randomUUID(),
@@ -808,9 +916,9 @@ class SingleIndexingWorkerTest {
                 101,
                 "https://gitlab.example.com/team/orders.git",
                 "main",
-                AFTER,
-                type == IndexingJobType.INCREMENTAL ? BEFORE : null,
-                IndexingJob.idempotencyKey(repositoryId, branchId, AFTER),
+                after,
+                before,
+                IndexingJob.idempotencyKey(repositoryId, branchId, after),
                 type,
                 type == IndexingJobType.FULL ? IndexingTrigger.MANUAL : IndexingTrigger.WEBHOOK,
                 IndexingJobStatus.RUNNING,
