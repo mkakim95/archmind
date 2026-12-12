@@ -1017,7 +1017,8 @@ symbols, inbound API endpoints, request/response types, source line evidence,
 and `EXPOSES_API` relations. Spring placeholders and conditional mappings are
 retained with reduced confidence and an explicit unresolved marker.
 
-OpenFeign declarations, WebClient chains, and RestTemplate calls produce
+OpenFeign declarations, WebClient and RestClient chains, bound HTTP interfaces,
+and RestTemplate calls produce
 outbound `CODE_SYMBOL kind=HTTP_CLIENT_CALL` observations even when their target
 is dynamic. File analysis performs no catalog/database lookup and never writes
 a cross-service `CALLS_HTTP` architecture relation. After indexing, the HTTP
@@ -1038,8 +1039,34 @@ Supported and explicitly unsupported HTTP libraries are listed in
 extractor and fixtures. Known unsupported imports (currently JDK HttpClient,
 OkHttp, Apache HttpClient, and Retrofit) are emitted with an `UNSUPPORTED`
 analysis status and are never guessed from broad method-name or URL patterns.
-Spring RestClient and Spring HTTP interfaces are also registry-visible but are
-not yet supported extractors.
+The [Spring HTTP client adapter](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html)
+recognizes typed clients, local aliases, simple builder bases, single-return
+qualified beans and static verbs. An explicit Feign URL takes precedence over
+configuration and the client name. Absolute request URIs override a base.
+A missing or ambiguous binding cannot supply a target. HTTP interfaces need
+a same-file proxy binding through `HttpServiceProxyFactory.builderFor` with
+a RestClient or WebClient adapter. An unbound exchange describes a contract.
+Customizers, computed URIs and unknown factories cannot prove a call target.
+
+### Declared HTTP journeys
+
+After upgrading, run a full reindex of application repositories. Linking
+contract 3 requires fresh facts. Flyway V46 adds ordered journeys and saves
+the question used for each environment turn. Select a [declared environment](docs/environment-analysis.md)
+to inspect calls, route transformations and exact handler evidence. A reverse
+lookup keeps the original request direction. Every hop links to its source
+revision. These results describe declared dependencies and cannot establish
+runtime traffic.
+
+The gateway adapter reads the legacy `spring.cloud.gateway.routes` and
+`spring.cloud.gateway.server.webflux.routes` YAML layouts. It evaluates
+shortcut Path and Method predicates, literal segments, named captures,
+terminal `/**` and integer order. It applies
+[StripPrefix](https://docs.spring.io/spring-cloud-gateway/reference/spring-cloud-gateway-server-webflux/gatewayfilter-factories/stripprefix-factory.html),
+PrefixPath and simple SetPath substitutions in declaration order. Equal
+winning orders, custom filters, regex rewrites, ambiguous handlers, unsafe
+encodings, unknown targets, cycles and a seventh transition prevent
+confirmation. No route creates a shortcut from caller to handler.
 
 ## AsyncAPI contracts in chat
 

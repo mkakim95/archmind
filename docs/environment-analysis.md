@@ -48,10 +48,32 @@ archmind:
 - Helm requires Chart.yaml and values.yaml. Later scalar map overrides take priority. Only direct whole-value expressions such as `"{{ .Values.base }}"` are supported. Use committed rendered manifests for functions, helpers, conditionals, dependencies, lists, deletions or computed keys. No shell, chart rendering or dependency downloads are involved.
 - The Spring adapter requires `application: spring`. It reads application and bootstrap properties or YAML directly under `applicationRoot` (default `src/main/resources`). Explicit profiles apply in list order. Placeholder resolution supports environment values and single-level property references. Conflicts and unsupported overrides yield coverage gaps. A selected container command, argument list or JVM options variable can override file configuration, so these inputs produce an explicit coverage gap. Host variables are never consulted. Destinations retain the HTTP(S) scheme, host and optional port. Paths are omitted. Credentials, query strings and fragments are rejected.
 
+## HTTP journeys
+
+The Spring adapter also reads production Java files under the sibling
+`src/main/java` source set. Source and configuration each have the file and
+byte limits above. Exceeding the source limit preserves configuration
+declarations and reports `SOURCE_LIMIT`. Select one route document per
+service. A destination can use an HTTP(S) authority, an `lb://` name or a
+simple property reference. Each target needs one exact, case-insensitive
+identity from `spring.application.name` or a validated Service binding in
+the selected environment. Catalog display names alone cannot prove a match.
+
+A journey contains a confirmation flag, a reason and ordered steps. Each step
+has source references, a method and the effective request path. A confirmed
+journey also identifies the handler's declared method and path. A candidate
+ends where the evidence stops. The map, dependency view, saved answers and
+DOT export use the same pinned page. Dashed edges indicate candidates.
+
 ## Reading and recovery
 
-`GET /api/environments` lists keys, readiness, bound services and selectable revisions. Use `GET /api/environments/{key}/graph?revision={digest}` or `GET /api/environments/{key}/services/{id}/dependencies?revision={digest}`. Search with `q`, filter direct impact by exact `destination`, and pass `nextCursor` as `cursor` with the same filters and revision. Pages default to 50 and allow up to 200 declarations. The DOT export contains the displayed page and its evidence.
+`GET /api/environments` lists keys, readiness, bound services and selectable revisions. Use `GET /api/environments/{key}/graph?revision={digest}` or `GET /api/environments/{key}/services/{id}/dependencies?revision={digest}`. Search with `q`, filter direct impact by exact `destination`, and pass `nextCursor` as `cursor` with the same filters and revision. Pages default to 50 and allow up to 200 results. The DOT export contains the displayed page and its evidence.
 
-Scoped chat supports the fixed `DESTINATIONS` question for one service, up to 200 declarations. Use the dependencies view for larger answers. A saved turn links to the immutable revision and can recover its citations while the inputs remain accessible. Switching scopes starts a new conversation. Scoped requests use structured data only. Repository-wide search and chat remain available in the default scope.
+Scoped chat accepts `DESTINATIONS` for downstream dependencies and
+`HTTP_CALLERS` for confirmed callers of the selected service. Optionally
+append the exact declared method and path to the latter. For example,
+`HTTP_CALLERS GET /api/resources/{id}` selects that handler. On the graph
+use `destination=service:<uuid>` with the same method and path as `q`.
+Answers contain up to 200 results. Use the dependencies view for larger answers. A saved turn links to the immutable revision and can recover its citations while the inputs remain accessible. Switching scopes starts a new conversation. Scoped requests use structured data only. Repository-wide search and chat remain available in the default scope.
 
 A single worker checks up to 16 environment keys per sweep at a default interval of 30 seconds. Claims expire after five minutes. A changed input, including same-commit reanalysis, invalidates current reads immediately. On HTTP 409 refresh the selection and restart pagination. An unavailable input never falls back to another graph. Superseded revisions without saved turns become eligible for cleanup after 30 days, up to 50 per sweep. Disabling analysis stops refresh and scoped reads together.

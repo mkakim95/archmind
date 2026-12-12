@@ -6,6 +6,7 @@ import {
   askDestinations, environmentGraph, recoverTurn, sameScope,
   type Environment, type EnvironmentPage, type Scope,
 } from '@/api/environments'
+import HttpJourney from '@/components/HttpJourney.vue'
 import { ApiClientError } from '@/api/http'
 import { environmentDiagram } from '@/lib/environmentDiagram'
 import { useI18n } from '@/i18n'
@@ -22,6 +23,7 @@ const failed = ref(false)
 const unsupported = ref(false)
 const search = ref('')
 const service = ref('')
+const endpoint = ref('')
 const chat = computed(() => route.name === 'chat' || route.path === '/chat')
 const catalog = computed(() => route.path === '/services')
 const dependency = computed(() => route.name === 'service-dependencies' ? String(route.params.id) : '')
@@ -40,7 +42,7 @@ let sessionId: string | undefined
 let displayedTurn: string | undefined
 onBeforeUnmount(() => { sequence++ })
 
-async function load(ask = false) {
+async function load(ask = false, question = 'DESTINATIONS') {
   const current = ++sequence
   const turn = parameter('turn')
   search.value = parameter('q')
@@ -54,7 +56,7 @@ async function load(ask = false) {
   try {
     const scope = props.scope
     const answer = chat.value
-      ? ask ? await askDestinations(scope, service.value, sessionId) : await recoverTurn(scope, turn)
+      ? ask ? await askDestinations(scope, service.value, sessionId, question) : await recoverTurn(scope, turn)
       : undefined
     const result = answer ? answer.page : await environmentGraph(scope, dependency.value, {
       cursor: parameter('cursor'), q: search.value, destination: destination.value,
@@ -103,7 +105,7 @@ function exportDiagram(result: EnvironmentPage) {
   <section class="page-section declared">
     <h1>{{ chat ? t('app.chat') : catalog ? t('app.services') : dependency ? t('details.dependenciesTitle')
       : destination ? t('impact.title') : t('map.nav') }}
-      <small v-if="destination || dependency">{{ destination || serviceName(dependency) }}</small>
+      <small v-if="destination || dependency">{{ destination.startsWith('service:') ? serviceName(destination.slice(8)) : destination || serviceName(dependency) }}</small>
     </h1>
     <p>{{ t('env.note') }}</p>
     <form class="row" role="search" @submit.prevent="router.push(graph(search ? { q: search } : {}))">
@@ -121,6 +123,9 @@ function exportDiagram(result: EnvironmentPage) {
         <option v-for="item in services" :key="item.id" :value="item.id">{{ item.name }}</option>
       </select>
       <button class="button button--primary" :disabled="!service || loading || stale">{{ t('env.question') }}</button>
+      <input v-model.trim="endpoint" maxlength="256" :aria-label="t('env.endpoint')" :placeholder="t('env.endpoint')">
+      <button type="button" class="button button--secondary" :disabled="!service || loading || stale"
+        @click="load(true, ('HTTP_CALLERS ' + endpoint).trim())">{{ t('env.callers') }}</button>
     </form>
     <p v-if="loading" role="status">{{ t('facts.loading') }}</p>
     <div v-if="stale || failed" role="alert">
@@ -145,7 +150,13 @@ function exportDiagram(result: EnvironmentPage) {
         <strong>{{ t('env.coverage') }}</strong>
         <p v-for="(gap, i) in page.coverage" :key="i">{{ serviceName(gap.serviceId) }} · {{ gap.reason }}</p>
       </aside>
-      <p v-if="!page.edges.length">{{ t('facts.empty') }}</p>
+      <article v-for="(journey, index) in page.journeys" :key="'journey-' + index">
+        <HttpJourney :journey="journey" />
+        <RouterLink v-if="journey.confirmed && journey.steps.length && journey.endpoint && journey.endpoint.length <= 256"
+          :to="graph({ destination: 'service:' + journey.steps.at(-1)?.serviceId,
+            q: journey.endpoint })">{{ t('env.callers') }}</RouterLink>
+      </article>
+      <p v-if="!page.edges.length && !page.journeys?.length">{{ t('facts.empty') }}</p>
       <article v-for="(edge, index) in page.edges" :key="index">
         <div class="row">
           <RouterLink :to="dependencies(edge.serviceId)">{{ serviceName(edge.serviceId) }}</RouterLink>

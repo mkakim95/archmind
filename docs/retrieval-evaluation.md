@@ -23,3 +23,29 @@ The cases above describe expected retrieval behavior. Unit tests cover intent,
 ranking, scope, grounding, and provider failures with test doubles. PostgreSQL
 query plans, persisted vectors, and constraint enforcement are outside the
 unit suite.
+
+## Declared HTTP journey fixture
+
+Run `JdbcHttpJourneyIT` on an isolated migrated database and
+`HttpJourneyResolverTest` for bounded traversal. Score a confirmation only
+when the ordered services, method, effective path and handler agree. Require
+source ranges for the caller, selected binding, predicates, transformation and
+handler. The structured environment query has no model or embedding dependency.
+
+| Reviewed revision in JdbcHttpJourneyIT | Expected and observed result |
+| --- | --- |
+| Initial GET through one gateway | Confirmed with the leading segment removed |
+| Deployment target changed to an unknown service | Candidate with an unknown target |
+| Deployment target restored at a new SHA | Confirmed with the same application sources |
+| Gateway predicate changed to POST | Candidate with no matching route |
+
+These four synthetic revisions produced two true positives, two true negatives,
+zero false positives and zero false negatives. Precision and recall were both
+2/2 on this fixture. The restored revision repeats the initial path. These
+counts do not estimate accuracy on company repositories.
+
+Additional controls cover missing and competing handlers, duplicate identities,
+overlapping routes, cycles, the six-transition limit, unsupported clients and
+OpenAPI-only inputs. `JdbcIncrementalParityIT` compares a configuration-only
+change against a clean rebuild. `HttpJourney.spec.ts` checks citation links,
+candidate reasons and the direction of exported edges.

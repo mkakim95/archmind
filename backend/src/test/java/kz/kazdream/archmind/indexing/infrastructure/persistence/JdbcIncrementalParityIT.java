@@ -148,6 +148,41 @@ class JdbcIncrementalParityIT {
     }
 
     @Test
+    void changedClientBaseMatchesCleanAnalysisAndRetiresOldEvidence() {
+        String client = """
+                import org.springframework.cloud.openfeign.FeignClient;
+                import org.springframework.web.bind.annotation.GetMapping;
+                @FeignClient(name="remote", url="${resource.url}") interface Caller {
+                    @GetMapping("/api/resources") String fetch();
+                }
+                """;
+        String path = "src/main/java/Caller.java";
+        String changed = "resource.url=https://gateway-service";
+        snapshot(A, Map.of(path, client, CONFIG, "resource.url=https://previous", OTHER, "class Other {}"));
+        snapshot(B, Map.of(path, client, CONFIG, changed, OTHER, "class Other {}"));
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            Object clean = status.createSavepoint();
+            index(null, B);
+            var expected = facts();
+            assertThat(expected).anyMatch(row -> row.contains("HTTP_CLIENT_CALL") && row.contains("gateway-service"));
+            status.rollbackToSavepoint(clean);
+            index(null, A);
+            reads.clear();
+            change(B, CONFIG, changed, Map.of(path, client));
+            index(A, B);
+            assertThat(reads).doesNotContain(OTHER);
+            assertThat(facts()).containsExactlyInAnyOrderElementsOf(expected);
+            assertThat(jdbc.sql("""
+                    SELECT DISTINCT e.file_path FROM architecture_node_evidence l
+                    JOIN active_evidence e ON e.id = l.evidence_id
+                    WHERE e.service_id = :service AND e.commit_sha = :sha
+                        AND l.observed_attributes->>'kind' = 'HTTP_CLIENT_CALL'
+                    """).param("service", service).param("sha", B).query(String.class).list())
+                    .containsExactlyInAnyOrder(CONFIG, path);
+        });
+    }
+
+    @Test
     void missingThenAddedAndRemovedPropertyCannotResolveFromTestSources() {
         snapshot(A, Map.of(LISTENER, JAVA, "src/test/java/Consumer.java", JAVA,
                 "src/test/resources/application.properties", "events.resource.topic=resource.test"));
@@ -213,11 +248,15 @@ class JdbcIncrementalParityIT {
     }
 
     private void change(String sha, String path, String value) {
+        change(sha, path, value, Map.of(LISTENER, JAVA));
+    }
+
+    private void change(String sha, String path, String value, Map<String, String> dependents) {
         var file = new SourceFileChange(value == null ? SourceChangeType.DELETED : SourceChangeType.MODIFIED, path, path);
         doAnswer(call -> new SourceChangeSet(
                 call.getArgument(0), new SourceCommit(sha, null, Instant.now()), List.of(file), true, requested -> {
                     reads.add(requested);
-                    if (requested.equals(LISTENER)) return JAVA;
+                    if (dependents.containsKey(requested)) return dependents.get(requested);
                     if (requested.equals(path)) return value;
                     throw new AssertionError("unrelated read " + requested);
                 })).when(source).load(any(SourceChangeEvent.class));

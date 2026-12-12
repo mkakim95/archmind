@@ -99,9 +99,10 @@ public class JdbcEnvironmentStore {
     private void save(EnvironmentProjection p) {
         String digest = p.revision();
         if (jdbc.sql("""
-                INSERT INTO environment_revision(digest,environment,coverage)
-                VALUES (?,?,CAST(? AS jsonb)) ON CONFLICT DO NOTHING
-                """).params(digest, p.environment(), JSON.writeValueAsString(p.coverage())).update() == 0) return;
+                INSERT INTO environment_revision(digest,environment,coverage,journeys)
+                VALUES (?,?,CAST(? AS jsonb),CAST(? AS jsonb)) ON CONFLICT DO NOTHING
+                """).params(digest, p.environment(), JSON.writeValueAsString(p.coverage()),
+                        JSON.writeValueAsString(p.journeys())).update() == 0) return;
         for (var i : p.inputs()) {
             jdbc.sql("INSERT INTO environment_input VALUES (?,?,?,?,?)")
                     .params(digest, i.repositoryId(), i.branchId(), i.commitSha(), i.generation()).update();
@@ -122,9 +123,9 @@ public class JdbcEnvironmentStore {
 
     public Optional<EnvironmentProjection> read(String key, String digest, boolean current) {
         return tx.execute(status -> jdbc.sql("""
-                SELECT coverage FROM environment_revision r WHERE environment=? AND digest=?
+                SELECT coverage, journeys FROM environment_revision r WHERE environment=? AND digest=?
                 AND (NOT ? OR EXISTS (SELECT 1 FROM environment_current c WHERE c.digest=r.digest))
-                """).params(key, digest, current).query(String.class).optional().map(json -> {
+                """).params(key, digest, current).query((rs, n) -> new String[]{rs.getString(1), rs.getString(2)}).optional().map(json -> {
             var inputs = jdbc.sql("SELECT * FROM environment_input WHERE digest=? ORDER BY repository_id")
                     .param(digest).query((rs, n) -> new InputRevision(rs.getObject(2, UUID.class),
                             rs.getObject(3, UUID.class), rs.getString(4), rs.getLong(5))).list();
@@ -136,7 +137,8 @@ public class JdbcEnvironmentStore {
             var edges = jdbc.sql("SELECT * FROM environment_edge WHERE digest=? ORDER BY ordinal").param(digest)
                     .query((rs, n) -> new Edge(rs.getObject(3, UUID.class), rs.getString(4), rs.getString(5),
                             origins.get(rs.getInt(2)))).list();
-            return new EnvironmentProjection(key, digest, inputs, edges, List.of(JSON.readValue(json, Gap[].class)));
+            return new EnvironmentProjection(key, digest, inputs, edges, List.of(JSON.readValue(json[0], Gap[].class)),
+                    List.of(JSON.readValue(json[1], Journey[].class)));
         }));
     }
 
@@ -153,7 +155,7 @@ public class JdbcEnvironmentStore {
     }
 
     public record Member(UUID id, String name) {}
-    public record SavedTurn(UUID sessionId, UUID serviceId) {}
+    public record SavedTurn(UUID sessionId, UUID serviceId, String question) {}
 
     public List<Member> members(String key) {
         return jdbc.sql("""
@@ -163,17 +165,17 @@ public class JdbcEnvironmentStore {
                 """).param(key).query((rs, n) -> new Member(rs.getObject(1, UUID.class), rs.getString(2))).list();
     }
 
-    public boolean saveTurn(UUID turn, UUID session, String key, String digest, UUID service, boolean continuation) {
+    public boolean saveTurn(UUID turn, UUID session, String key, String digest, UUID service, String question, boolean continuation) {
         return jdbc.sql("""
-                INSERT INTO environment_turn(id, session_id, environment, digest, service_id)
-                SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM environment_current WHERE environment=? AND digest=?)
+                INSERT INTO environment_turn(id, session_id, environment, digest, service_id, question)
+                SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM environment_current WHERE environment=? AND digest=?)
                 AND (NOT ? OR EXISTS (SELECT 1 FROM environment_turn WHERE session_id=? AND environment=? AND digest=?))
-                """).params(turn, session, key, digest, service, key, digest, continuation, session, key, digest).update() == 1;
+                """).params(turn, session, key, digest, service, question, key, digest, continuation, session, key, digest).update() == 1;
     }
 
     public Optional<SavedTurn> turn(UUID id, String key, String digest) {
-        return jdbc.sql("SELECT session_id, service_id FROM environment_turn WHERE id=? AND environment=? AND digest=?")
+        return jdbc.sql("SELECT session_id, service_id, question FROM environment_turn WHERE id=? AND environment=? AND digest=?")
                 .params(id, key, digest).query((rs, n) -> new SavedTurn(rs.getObject(1, UUID.class),
-                        rs.getObject(2, UUID.class))).optional();
+                        rs.getObject(2, UUID.class), rs.getString(3))).optional();
     }
 }
