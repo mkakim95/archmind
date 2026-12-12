@@ -24,6 +24,7 @@ import kz.kazdream.archmind.source.domain.SourceLinkFormats;
 import kz.kazdream.archmind.source.domain.SourceProject;
 import kz.kazdream.archmind.source.domain.SourceProvider;
 import kz.kazdream.archmind.source.infrastructure.GitTreeListing;
+import kz.kazdream.archmind.source.infrastructure.ProviderRequestBudget;
 import kz.kazdream.archmind.source.infrastructure.SourceProviderHttpExchange;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
@@ -42,14 +43,10 @@ public final class RestClientGiteaClient implements SourceRepositoryClient {
     private final URI installation;
     private final SourceProviderHttpExchange http;
 
-    public RestClientGiteaClient(RestClient restClient) {
-        this(restClient, null);
-    }
-
-    RestClientGiteaClient(RestClient restClient, URI installation) {
-        this.installation = installation;
+    public RestClientGiteaClient(RestClient restClient, URI apiBaseUrl, ProviderRequestBudget budget) {
+        this.installation = GiteaClientConfiguration.installation(apiBaseUrl);
         this.restClient = restClient;
-        this.http = new SourceProviderHttpExchange("Gitea");
+        this.http = new SourceProviderHttpExchange("Gitea", apiBaseUrl, budget);
     }
 
     @Override
@@ -421,7 +418,7 @@ public final class RestClientGiteaClient implements SourceRepositoryClient {
         String path = SourceLinkFormats.repositoryPath(url);
         // Strip only the configured HTTP installation prefix. SSH paths and
         // existing two-segment registrations keep their original interpretation.
-        if (installation != null && !installation.getPath().equals("/") && url.startsWith(installation.toString())
+        if (!installation.getPath().equals("/") && url.startsWith(installation.toString())
                 && path.split("/").length > 2) {
             path = path.substring(installation.getPath().length() - 1);
         }

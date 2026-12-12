@@ -3,6 +3,7 @@ package kz.kazdream.archmind.source.infrastructure.gitea;
 import java.net.http.HttpClient;
 import kz.kazdream.archmind.source.application.port.out.RepositoryDiscoveryClient;
 import kz.kazdream.archmind.source.application.port.out.SourceRepositoryClient;
+import kz.kazdream.archmind.source.infrastructure.ProviderRequestBudget;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,13 +16,15 @@ import org.springframework.web.client.RestClient;
 public class GiteaClientConfiguration {
 
     @Bean
-    SourceRepositoryClient giteaClient(@Qualifier("giteaRestClient") RestClient client, GiteaProperties properties) {
-        return new RestClientGiteaClient(client, installation(properties.apiBaseUrl()));
+    SourceRepositoryClient giteaClient(@Qualifier("giteaRestClient") RestClient client,
+            GiteaProperties properties, ProviderRequestBudget budget) {
+        return new RestClientGiteaClient(client, properties.apiBaseUrl(), budget);
     }
 
     @Bean
-    RepositoryDiscoveryClient giteaDiscovery(@Qualifier("giteaRestClient") RestClient client, GiteaProperties properties) {
-        return new GiteaOrganizationDiscovery(client, properties.apiBaseUrl());
+    RepositoryDiscoveryClient giteaDiscovery(@Qualifier("giteaRestClient") RestClient client,
+            GiteaProperties properties, ProviderRequestBudget budget) {
+        return new GiteaOrganizationDiscovery(client, properties.apiBaseUrl(), budget);
     }
 
     static java.net.URI installation(java.net.URI apiBaseUrl) {

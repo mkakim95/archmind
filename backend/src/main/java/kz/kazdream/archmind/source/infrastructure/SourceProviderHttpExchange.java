@@ -1,5 +1,6 @@
 package kz.kazdream.archmind.source.infrastructure;
 
+import java.net.URI;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Objects;
@@ -18,19 +19,23 @@ import tools.jackson.databind.JsonNode;
 
 public final class SourceProviderHttpExchange {
 
+    private final URI origin;
+    private final ProviderRequestBudget budget;
     private final String providerName;
     private final SourceProvider provider;
     private final ProviderErrorClassifier providerErrorClassifier;
     private final Function<RestClientResponseException, Duration> retryAfter;
 
-    public SourceProviderHttpExchange(String providerName) {
-        this(providerName, exception -> Optional.empty(), SourceProviderHttpExchange::standardRetryAfter);
+    public SourceProviderHttpExchange(String providerName, URI origin, ProviderRequestBudget budget) {
+        this(providerName, origin, budget, exception -> Optional.empty(), SourceProviderHttpExchange::standardRetryAfter);
     }
 
     public SourceProviderHttpExchange(
-            String providerName,
+            String providerName, URI origin, ProviderRequestBudget budget,
             ProviderErrorClassifier providerErrorClassifier,
             Function<RestClientResponseException, Duration> retryAfter) {
+        this.origin = Objects.requireNonNull(origin);
+        this.budget = Objects.requireNonNull(budget);
         this.providerName = Objects.requireNonNull(providerName, "providerName");
         this.provider = Arrays.stream(SourceProvider.values())
                 .filter(candidate -> candidate.displayName().equalsIgnoreCase(providerName))
@@ -105,6 +110,11 @@ public final class SourceProviderHttpExchange {
             SourceFailureType notFoundType,
             String operation,
             String transientFailureMessage) {
+        return budget.execute(origin, () -> send(call, notFoundType, operation, transientFailureMessage));
+    }
+
+    private <T> T send(Supplier<T> call, SourceFailureType notFoundType,
+            String operation, String transientFailureMessage) {
         long started = System.nanoTime();
         Result result = Result.FAILED;
         try {
@@ -155,9 +165,8 @@ public final class SourceProviderHttpExchange {
                     null);
         }
         if (status >= 500) {
-            return transientFailure(
-                    providerName + " failed while attempting to " + operation,
-                    exception);
+            return new SourceClientException(SourceFailureType.TRANSIENT_FAILURE,
+                    providerName + " failed while attempting to " + operation, retryAfter.apply(exception), exception);
         }
         return new SourceClientException(
                 SourceFailureType.INVALID_REQUEST,

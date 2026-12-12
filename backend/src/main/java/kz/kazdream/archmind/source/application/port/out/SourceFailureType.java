@@ -8,6 +8,7 @@ public enum SourceFailureType {
     INVALID_REQUEST(false),
     MALFORMED_RESPONSE(false),
     PROVIDER_UNAVAILABLE(false),
+    ADMISSION_DELAY(true),
     RATE_LIMITED(true),
     TRANSIENT_FAILURE(true);
 

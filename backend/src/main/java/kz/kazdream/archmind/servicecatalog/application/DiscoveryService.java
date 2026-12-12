@@ -8,6 +8,7 @@ import kz.kazdream.archmind.auth.application.DiscoveryAccess;
 import kz.kazdream.archmind.servicecatalog.infrastructure.persistence.JdbcDiscoveryStore;
 import kz.kazdream.archmind.source.application.RepositoryDiscoveryClients;
 import kz.kazdream.archmind.source.application.port.out.SourceClientException;
+import kz.kazdream.archmind.source.application.port.out.SourceFailureType;
 import kz.kazdream.archmind.source.domain.SourceProvider;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
@@ -96,11 +97,16 @@ public class DiscoveryService {
             });
         } catch (SourceClientException failure) {
             Long delay = null;
-            if (failure.retryable() && claim.failures() < 5) {
+            boolean deferred = failure.failureType() == SourceFailureType.ADMISSION_DELAY;
+            if (failure.retryable() && (deferred || claim.failures() < 5)) {
                 delay = 30L << claim.failures();
-                if (failure.retryAfter() != null) delay = Math.max(delay, failure.retryAfter().toSeconds());
+                if (failure.retryAfter() != null) {
+                    var after = failure.retryAfter();
+                    delay = Math.max(delay, after.toSeconds() + (after.getNano() == 0 ? 0 : 1));
+                }
             }
-            store.fail(claim, failure.failureType().name(), delay);
+            if (deferred) store.defer(claim, failure.failureType().name(), delay);
+            else store.fail(claim, failure.failureType().name(), delay);
         } catch (DuplicateKeyException duplicate) {
             store.fail(claim, "MALFORMED_RESPONSE", null);
         } catch (RuntimeException failure) {

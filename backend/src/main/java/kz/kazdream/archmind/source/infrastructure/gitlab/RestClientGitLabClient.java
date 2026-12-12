@@ -3,6 +3,7 @@ package kz.kazdream.archmind.source.infrastructure.gitlab;
 import static kz.kazdream.archmind.source.infrastructure.SourceProviderHttpExchange.malformed;
 import static kz.kazdream.archmind.source.infrastructure.SourceProviderHttpExchange.requiredBody;
 
+import java.net.URI;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -18,6 +19,7 @@ import kz.kazdream.archmind.source.domain.SourceLinkFormats;
 import kz.kazdream.archmind.source.domain.SourceProject;
 import kz.kazdream.archmind.source.domain.SourceProvider;
 import kz.kazdream.archmind.source.infrastructure.GitTreeListing;
+import kz.kazdream.archmind.source.infrastructure.ProviderRequestBudget;
 import kz.kazdream.archmind.source.infrastructure.SourceProviderHttpExchange;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -32,9 +34,9 @@ public final class RestClientGitLabClient implements SourceRepositoryClient {
     private final RestClient restClient;
     private final SourceProviderHttpExchange http;
 
-    public RestClientGitLabClient(RestClient restClient) {
+    public RestClientGitLabClient(RestClient restClient, URI apiBaseUrl, ProviderRequestBudget budget) {
         this.restClient = restClient;
-        this.http = new SourceProviderHttpExchange("GitLab");
+        this.http = new SourceProviderHttpExchange("GitLab", apiBaseUrl, budget);
     }
 
     @Override

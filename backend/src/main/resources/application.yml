@@ -48,6 +48,10 @@ management:
         enabled: true
 
 archmind:
+  provider-budget:
+    concurrency: ${ARCHMIND_PROVIDER_CONCURRENCY:4}
+    requests-per-second: ${ARCHMIND_PROVIDER_REQUESTS_PER_SECOND:20}
+    max-wait: ${ARCHMIND_PROVIDER_MAX_WAIT:5s}
   environment:
     enabled: ${ARCHMIND_ENVIRONMENT_ENABLED:false}
     deployment-sources: []

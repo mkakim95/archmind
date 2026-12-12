@@ -21,6 +21,7 @@ import kz.kazdream.archmind.source.domain.RepositoryCoordinates;
 import kz.kazdream.archmind.source.domain.SourceChangeType;
 import kz.kazdream.archmind.source.domain.SourceFileChange;
 import kz.kazdream.archmind.source.domain.SourceProvider;
+import kz.kazdream.archmind.source.infrastructure.ProviderRequestBudget;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
@@ -30,6 +31,8 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 class RestClientGiteaClientTest {
+    private final ProviderRequestBudget budget = new ProviderRequestBudget(
+            java.time.Clock.systemUTC(), 4, 1000, java.time.Duration.ofSeconds(2));
 
     private static final String BASE_URL = "https://gitea.example.com/api/v1";
     private static final String BEFORE = "a".repeat(40);
@@ -47,7 +50,7 @@ class RestClientGiteaClientTest {
                 .baseUrl(BASE_URL)
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "token external-gitea-token");
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new RestClientGiteaClient(builder.build());
+        client = new RestClientGiteaClient(builder.build(), java.net.URI.create(BASE_URL), budget);
     }
 
     @Test
@@ -64,10 +67,10 @@ class RestClientGiteaClientTest {
         stub.expect(requestTo(base + "/repos/team/source-service/branches/main")).andRespond(withSuccess("""
                 {"name":"main","commit":{"id":"%s"}}
                 """.formatted(AFTER), MediaType.APPLICATION_JSON));
-        var entry = new GiteaOrganizationDiscovery(rest, base).list("team", null, 50).items().getFirst();
+        var entry = new GiteaOrganizationDiscovery(rest, base, budget).list("team", null, 50).items().getFirst();
         var coordinates = new RepositoryCoordinates(SourceProvider.GITEA, entry.projectId(), entry.repositoryUrl());
         var properties = new GiteaProperties(base, "", "", Duration.ofSeconds(1), Duration.ofSeconds(1));
-        var reader = new GiteaClientConfiguration().giteaClient(rest, properties);
+        var reader = new GiteaClientConfiguration().giteaClient(rest, properties, budget);
         assertThat(reader.getBranch(coordinates, entry.defaultBranch()).headCommitSha()).isEqualTo(AFTER);
         stub.verify();
     }
@@ -280,14 +283,36 @@ class RestClientGiteaClientTest {
     }
 
     @Test
-    void classifiesProviderFailuresWithoutExposingAccessTokens() {
+    void discoveryCooldownAlsoDefersFileReadsOnTheSameInstallation() {
+        var builder = RestClient.builder().baseUrl(BASE_URL);
+        var inventory = MockRestServiceServer.bindTo(builder).build();
+        inventory.expect(requestTo(BASE_URL + "/orgs/acme/repos?page=1&limit=50"))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).header(HttpHeaders.RETRY_AFTER, "60"));
+        var discovery = new GiteaOrganizationDiscovery(builder.build(), java.net.URI.create(BASE_URL), budget);
+        assertThatThrownBy(() -> discovery.list("acme", null, 50))
+                .isInstanceOfSatisfying(SourceClientException.class, failure ->
+                        assertThat(failure.failureType()).isEqualTo(SourceFailureType.RATE_LIMITED));
+        assertThatThrownBy(() -> client.readFile(ORDERS, "app.yml", AFTER))
+                .isInstanceOfSatisfying(SourceClientException.class, failure ->
+                        assertThat(failure.failureType()).isEqualTo(SourceFailureType.ADMISSION_DELAY));
+        inventory.verify();
+        server.verify();
+    }
+
+    @Test
+    void rateLimitDefersSubsequentCallsWithoutSendingAnotherRequest() {
         server.expect(requestTo(BASE_URL + "/repos/acme/orders"))
                 .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS)
                         .header(HttpHeaders.RETRY_AFTER, "7"));
         assertFailure(SourceFailureType.RATE_LIMITED, true, Duration.ofSeconds(7));
         server.verify();
+        assertThatThrownBy(() -> client.getProject(ORDERS))
+                .isInstanceOfSatisfying(SourceClientException.class, failure ->
+                        assertThat(failure.failureType()).isEqualTo(SourceFailureType.ADMISSION_DELAY));
+    }
 
-        server.reset();
+    @Test
+    void classifiesProviderFailuresWithoutExposingAccessTokens() {
         server.expect(requestTo(BASE_URL + "/repos/acme/orders"))
                 .andRespond(withStatus(HttpStatus.FORBIDDEN));
         assertFailure(SourceFailureType.ACCESS_DENIED, false, null);

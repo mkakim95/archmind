@@ -156,12 +156,20 @@ public class JdbcDiscoveryStore {
                 .stream().findFirst().orElse(null);
     }
 
+    public void defer(Claim claim, String code, long delay) {
+        release(claim, code, delay, 0);
+    }
+
     public void fail(Claim claim, String code, Long delay) {
+        release(claim, code, delay, 1);
+    }
+
+    private void release(Claim claim, String code, Long delay, int failures) {
         jdbc.update("""
-                UPDATE discovery_scan SET state=?,failure_code=?,failures=failures+1,lease=NULL,lease_until=NULL,
+                UPDATE discovery_scan SET state=?,failure_code=?,failures=failures+?,lease=NULL,lease_until=NULL,
                     finished_at=CASE WHEN ? THEN now() END,retry_at=now()+? * interval '1 second'
                 WHERE id=? AND lease=?
-                """, delay == null ? "FAILED" : "RETRYABLE", code, delay == null, delay == null ? 0L : delay,
+                """, delay == null ? "FAILED" : "RETRYABLE", code, failures, delay == null, delay == null ? 0L : delay,
                 claim.id(), claim.lease());
     }
 

@@ -18,6 +18,7 @@ import kz.kazdream.archmind.source.application.port.out.SourceFailureType;
 import kz.kazdream.archmind.source.domain.RepositoryCoordinates;
 import kz.kazdream.archmind.source.domain.SourceChangeType;
 import kz.kazdream.archmind.source.domain.SourceProvider;
+import kz.kazdream.archmind.source.infrastructure.ProviderRequestBudget;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
@@ -27,6 +28,8 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 class RestClientGitLabClientTest {
+    private final ProviderRequestBudget budget = new ProviderRequestBudget(
+            java.time.Clock.systemUTC(), 4, 1000, java.time.Duration.ofSeconds(2));
 
     private static final String BASE_URL = "https://gitlab.example.com/api/v4";
     private static final String BEFORE = "a".repeat(40);
@@ -43,7 +46,7 @@ class RestClientGitLabClientTest {
                 .baseUrl(BASE_URL)
                 .defaultHeader("PRIVATE-TOKEN", "external-api-token");
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new RestClientGitLabClient(builder.build());
+        client = new RestClientGitLabClient(builder.build(), java.net.URI.create(BASE_URL), budget);
     }
 
     @Test
@@ -230,17 +233,22 @@ class RestClientGitLabClientTest {
     }
 
     @Test
-    void classifiesAuthenticationRateLimitServerAndTimeoutFailures() {
-        server.expect(requestTo(BASE_URL + "/projects/team%2Forders"))
-                .andRespond(withStatus(HttpStatus.UNAUTHORIZED));
-        assertFailure(SourceFailureType.ACCESS_DENIED, false, null);
-        server.verify();
-
-        server.reset();
+    void rateLimitDefersSubsequentCallsWithoutSendingAnotherRequest() {
         server.expect(requestTo(BASE_URL + "/projects/team%2Forders"))
                 .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS)
                         .header(HttpHeaders.RETRY_AFTER, "7"));
         assertFailure(SourceFailureType.RATE_LIMITED, true, Duration.ofSeconds(7));
+        server.verify();
+        assertThatThrownBy(() -> client.getProject(ORDERS))
+                .isInstanceOfSatisfying(SourceClientException.class, failure ->
+                        assertThat(failure.failureType()).isEqualTo(SourceFailureType.ADMISSION_DELAY));
+    }
+
+    @Test
+    void classifiesAuthenticationServerAndTimeoutFailures() {
+        server.expect(requestTo(BASE_URL + "/projects/team%2Forders"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED));
+        assertFailure(SourceFailureType.ACCESS_DENIED, false, null);
         server.verify();
 
         server.reset();

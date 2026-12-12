@@ -57,6 +57,21 @@ class JdbcOperationsIT extends IndexDatabase {
     }
 
     @Test
+    void deferredAdmissionRefundsBothClaimCounters() {
+        tx.execute(s -> jobs.accept(incremental(A, B), Instant.now()));
+        var job = claim();
+        var now = Instant.now();
+        tx.executeWithoutResult(s -> jobs.markRetryable(job.id(), job.claimToken(), IndexingProgress.started(0),
+                now, IndexingFailure.deferred("SOURCE_ADMISSION_DELAY"), now));
+        assertThat(jdbc.sql("""
+                SELECT j.attempt_count = 0 AND ic.attempt_count = 0
+                FROM indexing_job j JOIN indexed_commit ic ON ic.id = j.indexed_commit_id
+                WHERE j.id = :id
+                """).param("id", job.id()).query(Boolean.class).single()).isTrue();
+        assertThat(claim().attemptCount()).isOne();
+    }
+
+    @Test
     void expiredLeaseDoesNotReplacePublicationOrHideIndependentFailures() {
         tx.execute(s -> jobs.accept(incremental(A, B), Instant.now()));
         var job = claim();

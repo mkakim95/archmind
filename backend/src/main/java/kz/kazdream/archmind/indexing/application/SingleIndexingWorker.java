@@ -26,6 +26,7 @@ import kz.kazdream.archmind.indexing.infrastructure.IndexingProperties;
 import kz.kazdream.archmind.source.application.port.in.SourceChangeDataPort;
 import kz.kazdream.archmind.source.application.port.in.SourceSnapshotDataPort;
 import kz.kazdream.archmind.source.application.port.out.SourceClientException;
+import kz.kazdream.archmind.source.application.port.out.SourceFailureType;
 import kz.kazdream.archmind.source.domain.SourceChangeEvent;
 import kz.kazdream.archmind.source.domain.SourceChangeType;
 import kz.kazdream.archmind.source.domain.SourceDeliveryContext;
@@ -510,13 +511,15 @@ public class SingleIndexingWorker {
 
     private void handleFailure(IndexingJob job, IndexingProgress progress, RuntimeException failure) {
         boolean retryable = retryable(failure);
-        IndexingFailure recorded = IndexingFailure.of(
-                sanitizedSummary(failure), failure, properties.recordFailureDetail());
-        if (retryable && job.attemptCount() < properties.maxAttempts()) {
-            Duration delay = failure instanceof SourceClientException sourceFailure
-                            && sourceFailure.retryAfter() != null
-                    ? sourceFailure.retryAfter()
-                    : properties.retryDelay();
+        SourceClientException source = failure instanceof SourceClientException client ? client : null;
+        boolean deferred = source != null && source.failureType() == SourceFailureType.ADMISSION_DELAY;
+        IndexingFailure recorded = deferred ? IndexingFailure.deferred(sanitizedSummary(failure))
+                : IndexingFailure.of(sanitizedSummary(failure), failure, properties.recordFailureDetail());
+        if (retryable && (deferred || job.attemptCount() < properties.maxAttempts())) {
+            Duration delay = properties.retryDelay();
+            if (source != null && source.retryAfter() != null && source.retryAfter().compareTo(delay) > 0) {
+                delay = source.retryAfter();
+            }
             lifecycle.retryable(job, progress, clock.instant().plus(delay), recorded);
             LOGGER.warn(
                     "Indexing job retryable service={} job={} branch={} commit={} total={} processed={} skipped={} deleted={} failed={} attempt={} durationMs={} failure={} detail={}",

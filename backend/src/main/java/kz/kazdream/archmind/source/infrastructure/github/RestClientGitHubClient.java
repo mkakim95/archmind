@@ -3,6 +3,7 @@ package kz.kazdream.archmind.source.infrastructure.github;
 import static kz.kazdream.archmind.source.infrastructure.SourceProviderHttpExchange.malformed;
 
 import java.time.Duration;
+import java.net.URI;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -21,6 +22,7 @@ import kz.kazdream.archmind.source.domain.SourceLinkFormats;
 import kz.kazdream.archmind.source.domain.SourceProject;
 import kz.kazdream.archmind.source.domain.SourceProvider;
 import kz.kazdream.archmind.source.infrastructure.GitTreeListing;
+import kz.kazdream.archmind.source.infrastructure.ProviderRequestBudget;
 import kz.kazdream.archmind.source.infrastructure.SourceProviderHttpExchange;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -44,10 +46,10 @@ public final class RestClientGitHubClient implements SourceRepositoryClient {
     private final RestClient restClient;
     private final SourceProviderHttpExchange http;
 
-    public RestClientGitHubClient(RestClient restClient) {
+    public RestClientGitHubClient(RestClient restClient, URI apiBaseUrl, ProviderRequestBudget budget) {
         this.restClient = restClient;
         this.http = new SourceProviderHttpExchange(
-                "GitHub",
+                "GitHub", apiBaseUrl, budget,
                 RestClientGitHubClient::classifyRateLimit,
                 RestClientGitHubClient::retryAfter);
     }

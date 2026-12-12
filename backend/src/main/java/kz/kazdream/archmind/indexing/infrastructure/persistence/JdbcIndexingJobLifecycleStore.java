@@ -189,7 +189,7 @@ final class JdbcIndexingJobLifecycleStore {
                 availableAt,
                 failure,
                 transitionedAt);
-        updateIndexedCommit(jobId, "PENDING", null, null, transitionedAt);
+        updateIndexedCommit(jobId, "PENDING", null, null, transitionedAt, failure.deferred());
     }
 
     void markFailed(
@@ -251,6 +251,7 @@ final class JdbcIndexingJobLifecycleStore {
         int updated = jdbc.sql("""
                         UPDATE indexing_job
                         SET status = :status,
+                            attempt_count = attempt_count - :refund,
                             total_files = :total,
                             processed_files = :processed,
                             skipped_files = :skipped,
@@ -274,6 +275,7 @@ final class JdbcIndexingJobLifecycleStore {
                           AND heartbeat_at + lease_duration > clock_timestamp()
                         """)
                 .param("status", status.name())
+                .param("refund", status == IndexingJobStatus.RETRYABLE && failure.deferred() ? 1 : 0)
                 .param("total", progress.totalFiles())
                 .param("processed", progress.processedFiles())
                 .param("skipped", progress.skippedFiles())
@@ -299,10 +301,16 @@ final class JdbcIndexingJobLifecycleStore {
             Instant completedAt,
             String error,
             Instant transitionedAt) {
+        updateIndexedCommit(jobId, status, completedAt, error, transitionedAt, false);
+    }
+
+    private void updateIndexedCommit(UUID jobId, String status, Instant completedAt, String error,
+            Instant transitionedAt, boolean refund) {
         jdbc.sql("DELETE FROM index_stage WHERE job_id = :id").param("id", jobId).update();
         int updated = jdbc.sql("""
                         UPDATE indexed_commit ic
                         SET status = :status,
+                            attempt_count = ic.attempt_count - :refund,
                             completed_at = :completedAt,
                             last_error = :error,
                             updated_at = :at
@@ -311,6 +319,7 @@ final class JdbcIndexingJobLifecycleStore {
                           AND (ic.status <> 'SUCCEEDED' OR :status = 'SUCCEEDED')
                         """)
                 .param("status", status)
+                .param("refund", refund ? 1 : 0)
                 .param("completedAt", databaseTime(completedAt), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("error", error, Types.VARCHAR)
                 .param("at", databaseTime(transitionedAt))

@@ -17,6 +17,7 @@ import kz.kazdream.archmind.source.application.port.out.RepositoryDiscoveryClien
 import kz.kazdream.archmind.source.application.port.out.SourceClientException;
 import kz.kazdream.archmind.source.application.port.out.SourceFailureType;
 import kz.kazdream.archmind.source.domain.SourceProvider;
+import kz.kazdream.archmind.source.infrastructure.ProviderRequestBudget;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -28,6 +29,10 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 class GiteaOrganizationDiscoveryTest {
+    private final java.time.Clock clock = org.mockito.Mockito.mock(java.time.Clock.class);
+    private final ProviderRequestBudget budget = new ProviderRequestBudget(
+            clock, 4, 1000, java.time.Duration.ofSeconds(2));
+
     private static final String BASE_URL = "https://gitea.example.com/api/v1";
     private static final String REPOSITORY = """
             [{"id":41,"full_name":"platform/source-service","default_branch":"main",
@@ -39,11 +44,12 @@ class GiteaOrganizationDiscoveryTest {
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.when(clock.instant()).thenReturn(java.time.Instant.EPOCH);
         RestClient.Builder builder = RestClient.builder()
                 .baseUrl(BASE_URL)
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "token external-gitea-token");
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new GiteaOrganizationDiscovery(builder.build(), URI.create(BASE_URL));
+        client = new GiteaOrganizationDiscovery(builder.build(), URI.create(BASE_URL), budget);
     }
 
     @Test
@@ -170,8 +176,12 @@ class GiteaOrganizationDiscoveryTest {
         assertFailure(SourceFailureType.ACCESS_DENIED);
         assertFailure(SourceFailureType.ACCESS_DENIED);
         assertFailure(SourceFailureType.PROJECT_NOT_FOUND);
-        assertFailure(SourceFailureType.TRANSIENT_FAILURE);
+        assertThat(assertFailure(SourceFailureType.TRANSIENT_FAILURE).retryAfter()).isEqualTo(Duration.ofSeconds(15));
+        assertFailure(SourceFailureType.ADMISSION_DELAY);
+        org.mockito.Mockito.when(clock.instant()).thenReturn(java.time.Instant.EPOCH.plusSeconds(15));
         assertThat(assertFailure(SourceFailureType.RATE_LIMITED).retryAfter()).isEqualTo(Duration.ofSeconds(15));
+        assertFailure(SourceFailureType.ADMISSION_DELAY);
+        org.mockito.Mockito.when(clock.instant()).thenReturn(java.time.Instant.EPOCH.plusSeconds(30));
         assertFailure(SourceFailureType.TRANSIENT_FAILURE);
         server.verify();
     }

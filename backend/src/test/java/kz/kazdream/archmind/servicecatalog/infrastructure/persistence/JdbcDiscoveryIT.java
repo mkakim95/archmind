@@ -123,6 +123,8 @@ class JdbcDiscoveryIT {
             when(client.list(namespace, null, 50))
                     .thenThrow(new SourceClientException(SourceFailureType.RATE_LIMITED, "secret",
                             Duration.ofMinutes(5), null))
+                    .thenThrow(new SourceClientException(SourceFailureType.ADMISSION_DELAY, "wait",
+                            Duration.ofMinutes(20), null))
                     .thenReturn(new Page(List.of(entry(1)), "2", 2L));
             when(client.list(namespace, "2", 50)).thenReturn(new Page(List.of(entry(2)), null, 2L));
             assertThat(service.runOnePage()).isTrue();
@@ -130,6 +132,14 @@ class JdbcDiscoveryIT {
             assertThat(jdbc.queryForObject("SELECT retry_at>now()+interval '4 minutes' FROM discovery_scan WHERE id=?",
                     Boolean.class, scan)).isTrue();
             assertThat(service.runOnePage()).isFalse();
+            assertThat(jdbc.queryForObject("SELECT failures FROM discovery_scan WHERE id=?", Integer.class, scan))
+                    .isOne();
+            jdbc.update("UPDATE discovery_scan SET failures=5,retry_at=now() WHERE id=?", scan);
+            assertThat(service.runOnePage()).isTrue();
+            assertThat(jdbc.queryForObject("""
+                    SELECT failures=5 AND state='RETRYABLE' AND retry_at>now()+interval '19 minutes'
+                    FROM discovery_scan WHERE id=?
+                    """, Boolean.class, scan)).isTrue();
             jdbc.update("UPDATE discovery_scan SET retry_at=now() WHERE id=?", scan);
             service.runOnePage();
             store.commitPage(expired, new Page(List.of(entry(4)), null));

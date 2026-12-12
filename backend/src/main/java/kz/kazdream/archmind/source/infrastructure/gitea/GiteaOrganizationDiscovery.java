@@ -10,6 +10,7 @@ import kz.kazdream.archmind.source.application.port.out.RepositoryDiscoveryClien
 import kz.kazdream.archmind.source.application.port.out.SourceClientException;
 import kz.kazdream.archmind.source.application.port.out.SourceFailureType;
 import kz.kazdream.archmind.source.domain.SourceProvider;
+import kz.kazdream.archmind.source.infrastructure.ProviderRequestBudget;
 import kz.kazdream.archmind.source.infrastructure.SourceProviderHttpExchange;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -21,10 +22,11 @@ final class GiteaOrganizationDiscovery implements RepositoryDiscoveryClient {
     private static final Pattern SEGMENT = Pattern.compile("[A-Za-z0-9_.-]+");
     private static final Pattern LINK = Pattern.compile("<([^>]+)>\\s*;\\s*rel=\"?([a-z]+)\"?");
     private final RestClient restClient;
-    private final SourceProviderHttpExchange http = new SourceProviderHttpExchange("Gitea");
+    private final SourceProviderHttpExchange http;
     private final URI installation;
 
-    GiteaOrganizationDiscovery(RestClient restClient, URI apiBaseUrl) {
+    GiteaOrganizationDiscovery(RestClient restClient, URI apiBaseUrl, ProviderRequestBudget budget) {
+        this.http = new SourceProviderHttpExchange("Gitea", apiBaseUrl, budget);
         this.restClient = restClient;
         this.installation = GiteaClientConfiguration.installation(apiBaseUrl);
     }

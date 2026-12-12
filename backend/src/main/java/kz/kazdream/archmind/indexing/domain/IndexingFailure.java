@@ -13,7 +13,16 @@ import java.util.regex.Pattern;
  * secret-looking parameters, authorization headers, and provider access tokens are
  * replaced, the cause chain and stack are capped, and the result is truncated.
  */
-public record IndexingFailure(String summary, String detail) {
+public record IndexingFailure(String summary, String detail, boolean deferred) {
+
+    public IndexingFailure(String summary, String detail) {
+        this(summary, detail, false);
+    }
+
+    /** Admission was deferred before the provider could answer. Refund the claim attempt. */
+    public static IndexingFailure deferred(String summary) {
+        return new IndexingFailure(summary, null, true);
+    }
 
     private static final int MAX_CAUSES = 5;
     private static final int MAX_FRAMES = 12;

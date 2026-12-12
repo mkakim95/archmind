@@ -826,6 +826,20 @@ class SingleIndexingWorkerTest {
     }
 
     @Test
+    void admissionDelayIsRefundedEvenOnTheLastAttempt() {
+        var job = org.mockito.Mockito.spy(job(IndexingJobType.INCREMENTAL));
+        org.mockito.Mockito.doReturn(100).when(job).attemptCount();
+        when(lifecycle.claimNext()).thenReturn(Optional.of(job));
+        when(changes.load(any())).thenThrow(new SourceClientException(
+                SourceFailureType.ADMISSION_DELAY, "deferred", Duration.ofSeconds(90), null));
+
+        worker.runOne();
+
+        verify(lifecycle).retryable(job, IndexingProgress.started(0), NOW.plusSeconds(90),
+                IndexingFailure.deferred("SOURCE_ADMISSION_DELAY"));
+    }
+
+    @Test
     void classifiesRetryableAndPermanentSourceFailuresAndRedactsProviderCredentials() {
         IndexingJob retryableJob = job(IndexingJobType.INCREMENTAL);
         when(lifecycle.claimNext()).thenReturn(Optional.of(retryableJob));
@@ -841,7 +855,7 @@ class SingleIndexingWorkerTest {
         verify(lifecycle).retryable(
                 eq(retryableJob),
                 eq(IndexingProgress.started(0)),
-                eq(NOW.plusSeconds(7)),
+                eq(NOW.plusSeconds(30)),
                 retried.capture());
         assertThat(retried.getValue().summary()).isEqualTo("SOURCE_RATE_LIMITED");
         assertThat(retried.getValue().detail())

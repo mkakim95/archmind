@@ -89,7 +89,7 @@ public class CatalogSourceRepositoryValidator implements SourceRepositoryValidat
                     ValidationStatus.ACCESS_DENIED, name + " access was denied", false);
             case PROVIDER_UNAVAILABLE -> new Failure(
                     ValidationStatus.PROVIDER_UNAVAILABLE, name + " access is not configured", false);
-            case RATE_LIMITED -> new Failure(
+            case ADMISSION_DELAY, RATE_LIMITED -> new Failure(
                     ValidationStatus.RATE_LIMITED, name + " rate limit was reached", true);
             case TRANSIENT_FAILURE -> new Failure(
                     ValidationStatus.TRANSIENT_FAILURE, name + " is temporarily unavailable", true);

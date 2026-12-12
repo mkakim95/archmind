@@ -17,8 +17,9 @@ import javax.sql.DataSource;
 import kz.kazdream.archmind.operations.infrastructure.OperationsMetrics.Result;
 import kz.kazdream.archmind.source.application.port.out.SourceClientException;
 import kz.kazdream.archmind.source.application.port.out.SourceFailureType;
-import kz.kazdream.archmind.source.infrastructure.SourceProviderHttpExchange;
 import kz.kazdream.archmind.source.domain.SourceProvider;
+import kz.kazdream.archmind.source.infrastructure.ProviderRequestBudget;
+import kz.kazdream.archmind.source.infrastructure.SourceProviderHttpExchange;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -26,6 +27,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.HttpClientErrorException;
 
 class OperationsMetricsTest {
+    private final ProviderRequestBudget budget = new ProviderRequestBudget(
+            java.time.Clock.systemUTC(), 4, 1000, java.time.Duration.ofSeconds(2));
 
     @Test
     void recordsOnlyCommittedAttemptsWithBoundedResults() throws Exception {
@@ -81,7 +84,7 @@ class OperationsMetricsTest {
         var registry = new SimpleMeterRegistry();
         Metrics.addRegistry(registry);
         try {
-            var exchange = new SourceProviderHttpExchange("Custom Adapter");
+            var exchange = new SourceProviderHttpExchange("Custom Adapter", java.net.URI.create("https://git.example"), budget);
             assertThat(exchange.body(() -> "response", SourceFailureType.INVALID_REQUEST,
                     "read", "failed", "empty")).isEqualTo("response");
             assertThat(registry.find("archmind.source.request").timers()).allMatch(timer -> timer.count() == 0);
@@ -95,7 +98,7 @@ class OperationsMetricsTest {
         var registry = new SimpleMeterRegistry();
         Metrics.addRegistry(registry);
         try {
-            var exchange = new SourceProviderHttpExchange("GitHub");
+            var exchange = new SourceProviderHttpExchange("GitHub", java.net.URI.create("https://git.example"), budget);
             assertThatThrownBy(() -> exchange.request(() -> {
                 throw new HttpClientErrorException(HttpStatus.TOO_MANY_REQUESTS);
             }, SourceFailureType.INVALID_REQUEST, "/private/path")).isInstanceOf(SourceClientException.class);
