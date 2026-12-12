@@ -34,13 +34,11 @@ public final class OpenApiFileAnalyzer implements FileAnalyzer {
     private static final Set<String> HTTP_METHODS = Set.of(
             "get", "post", "put", "delete", "patch", "head", "options", "trace");
 
-    private final Yaml yaml;
-
-    public OpenApiFileAnalyzer() {
+    private static Yaml newParser() {
         LoaderOptions options = new LoaderOptions();
         options.setAllowDuplicateKeys(false);
         options.setMaxAliasesForCollections(50);
-        this.yaml = new Yaml(new SafeConstructor(options));
+        return new Yaml(new SafeConstructor(options));
     }
 
     @Override
@@ -78,7 +76,7 @@ public final class OpenApiFileAnalyzer implements FileAnalyzer {
     public FileAnalysisResult analyze(IndexingFileInput file) {
         Object loaded;
         try {
-            loaded = yaml.load(file.content());
+            loaded = newParser().load(file.content());
         } catch (RuntimeException malformedDocument) {
             // Parser diagnostics can include raw configuration excerpts.
             throw new IllegalArgumentException("Cannot parse API declaration");

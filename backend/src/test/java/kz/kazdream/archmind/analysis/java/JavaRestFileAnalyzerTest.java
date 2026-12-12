@@ -2,9 +2,11 @@ package kz.kazdream.archmind.analysis.java;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.github.javaparser.JavaParser;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import kz.kazdream.archmind.indexing.application.AnalyzerPipeline;
@@ -23,6 +25,21 @@ class JavaRestFileAnalyzerTest {
     private static final UUID REPOSITORY_ID = UUID.fromString("20000000-0000-0000-0000-000000000001");
     private static final String COMMIT = "a".repeat(40);
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    @Test
+    void obtainsAFreshParserForEveryParse() {
+        var parsers = new ArrayList<JavaParser>();
+        var analyzer = new JavaRestFileAnalyzer(() -> {
+            var parser = new JavaParser();
+            parsers.add(parser);
+            return parser;
+        });
+        assertThat(parsers).isEmpty();
+        analyzer.analyze(input("First.java", "class First {}"));
+        assertThat(parsers).hasSize(1);
+        analyzer.analyze(input("Second.java", "class Second {}"));
+        assertThat(parsers).hasSize(2).doesNotHaveDuplicates();
+    }
 
     @Test
     void preservesExternalIdentityAndCapabilityResultOrder() throws Exception {

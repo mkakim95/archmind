@@ -3,6 +3,7 @@ package kz.kazdream.archmind.analysis.java;
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
 import java.util.Locale;
+import java.util.function.Supplier;
 import kz.kazdream.archmind.indexing.application.port.out.FileAnalyzer;
 import kz.kazdream.archmind.indexing.application.port.out.RepositoryContextCollector;
 import kz.kazdream.archmind.indexing.domain.analysis.FileAnalysisResult;
@@ -18,21 +19,29 @@ public final class JavaRestFileAnalyzer implements FileAnalyzer.EvidenceBased {
     static final String VERSION = "3.1.0";
 
     private final boolean selectedEnvironment;
-    private final JavaParser parser;
+    private final Supplier<JavaParser> parserFactory;
     private final JavaRestCapabilityExtractors extractors;
 
     public JavaRestFileAnalyzer() {
-        this(false);
+        this(JavaRestFileAnalyzer::newParser);
+    }
+
+    JavaRestFileAnalyzer(Supplier<JavaParser> parserFactory) {
+        this(false, parserFactory);
     }
 
     static JavaRestFileAnalyzer forEnvironment() {
-        return new JavaRestFileAnalyzer(true);
+        return new JavaRestFileAnalyzer(true, JavaRestFileAnalyzer::newParser);
     }
 
-    private JavaRestFileAnalyzer(boolean selectedEnvironment) {
+    private JavaRestFileAnalyzer(boolean selectedEnvironment, Supplier<JavaParser> parserFactory) {
         this.selectedEnvironment = selectedEnvironment;
         this.extractors = new JavaRestCapabilityExtractors();
-        this.parser = new JavaParser(new ParserConfiguration()
+        this.parserFactory = parserFactory;
+    }
+
+    private static JavaParser newParser() {
+        return new JavaParser(new ParserConfiguration()
                 .setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE));
     }
 
@@ -63,7 +72,7 @@ public final class JavaRestFileAnalyzer implements FileAnalyzer.EvidenceBased {
 
     @Override
     public FileAnalysisResult analyze(IndexingFileInput file, RepositoryAnalysisContext context) {
-        var parsed = parser.parse(file.content());
+        var parsed = parserFactory.get().parse(file.content());
         if (!parsed.isSuccessful()) {
             throw new IllegalArgumentException("Cannot parse Java source for REST analysis");
         }
