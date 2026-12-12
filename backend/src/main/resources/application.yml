@@ -48,6 +48,10 @@ management:
         enabled: true
 
 archmind:
+  environment:
+    enabled: ${ARCHMIND_ENVIRONMENT_ENABLED:false}
+    deployment-sources: []
+    bindings: []
   discovery:
     enabled: ${ARCHMIND_DISCOVERY_ENABLED:false}
     scheduling-enabled: ${ARCHMIND_DISCOVERY_SCHEDULING_ENABLED:false}

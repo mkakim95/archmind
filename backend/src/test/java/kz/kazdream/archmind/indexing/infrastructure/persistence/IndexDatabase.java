@@ -15,16 +15,16 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** Committed fixtures in a private schema so independent readers can observe transaction boundaries. */
-abstract class IndexDatabase {
+public abstract class IndexDatabase {
     static final String A = "a".repeat(40), B = "b".repeat(40);
     final String schema = "stage_" + UUID.randomUUID().toString().replace("-", "");
-    final DriverManagerDataSource db = new DriverManagerDataSource(System.getenv("FACT_TEST_DB_URL"),
+    protected final DriverManagerDataSource db = new DriverManagerDataSource(System.getenv("FACT_TEST_DB_URL"),
             System.getenv("FACT_TEST_DB_USER"), System.getenv("FACT_TEST_DB_PASSWORD"));
-    final TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(db));
-    final JdbcClient jdbc = JdbcClient.create(db);
+    protected final TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(db));
+    protected final JdbcClient jdbc = JdbcClient.create(db);
     final JdbcIndexingJobRepository jobs = new JdbcIndexingJobRepository(jdbc);
     final JdbcIndexStage stage = new JdbcIndexStage(jdbc);
-    UUID service;
+    protected UUID service;
 
     @BeforeEach
     void seed() throws Exception {
