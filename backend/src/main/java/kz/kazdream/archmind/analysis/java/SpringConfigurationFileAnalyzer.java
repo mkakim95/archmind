@@ -31,6 +31,7 @@ import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
 import org.yaml.snakeyaml.nodes.MappingNode;
+import org.yaml.snakeyaml.nodes.SequenceNode;
 
 /** Parses Spring and existing Kubernetes configuration without retaining secret values. */
 @Component
@@ -39,7 +40,7 @@ public final class SpringConfigurationFileAnalyzer implements FileAnalyzer.Evide
     static final String PROPERTY = "spring-property";
     static final String ENVIRONMENT = "spring-environment";
     static final String ANALYZER_NAME = "spring-configuration";
-    static final String VERSION = "1.0.0";
+    static final String VERSION = "1.1.0";
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_.-]*)(?::([^}]*))?}");
 
     @Override
@@ -343,7 +344,20 @@ public final class SpringConfigurationFileAnalyzer implements FileAnalyzer.Evide
                 return;
             }
             String key = prefix.isBlank() ? segment : prefix + "." + segment;
-            if (rawValue instanceof Map<?, ?> nested) {
+            if (SpringGatewayAnalyzer.defaultFilters(key)) return;
+            if (SpringGatewayAnalyzer.routeKey(key)) {
+                // Only destinations are bindable. Never flatten arbitrary filter arguments into a value.
+                if (rawValue instanceof List<?> routes) {
+                    for (int i = 0; i < routes.size(); i++) {
+                        if (routes.get(i) instanceof Map<?, ?> route && route.containsKey("uri")) {
+                            var range = ranges.get(route, "uri");
+                            var value = SpringGatewayAnalyzer.destination(route.get("uri"));
+                            result.add(new PropertyObservation(key + "." + i + ".uri", value,
+                                    range.start(), range.end(), source, environmentReference(value)));
+                        }
+                    }
+                }
+            } else if (rawValue instanceof Map<?, ?> nested) {
                 flattenYaml(nested, key, ranges, source, result);
             } else {
                 String scalar = scalar(rawValue);
@@ -443,11 +457,25 @@ public final class SpringConfigurationFileAnalyzer implements FileAnalyzer.Evide
         return location && content.lines().anyMatch(line -> line.stripLeading().startsWith("kind:"));
     }
 
-    private record Range(int start, int end) {}
+    record Range(int start, int end) {}
 
     /** Match each key to its own YAML mapping. The same leaf name may occur in several branches. */
-    private static final class YamlRanges extends SafeConstructor {
+    static final class YamlRanges extends SafeConstructor {
         private final Map<Map<?, ?>, Map<String, Range>> ranges = new IdentityHashMap<>();
+
+        private final Map<List<?>, List<Integer>> lines = new IdentityHashMap<>();
+
+        @Override
+        protected void constructSequenceStep2(SequenceNode node, Collection<Object> collection) {
+            super.constructSequenceStep2(node, collection);
+            if (collection instanceof List<?> items) {
+                lines.put(items, node.getValue().stream().map(child -> child.getStartMark().getLine() + 1).toList());
+            }
+        }
+
+        int line(List<?> items, int index) {
+            return lines.get(items).get(index);
+        }
 
         YamlRanges(LoaderOptions options) {
             super(options);

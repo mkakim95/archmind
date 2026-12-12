@@ -135,6 +135,20 @@ class HttpArchitectureLinkResolverTest {
         assertThat(result.confidence()).isEqualTo(0.6);
     }
 
+    @Test
+    void neverConfirmsADirectHandlerWhenARouteCouldInterceptTheRequest() {
+        var facts = facts(false);
+        for (String path : List.of("/v1/assets/**", "/v2/**")) {
+            var route = node(TARGET_ID, "route", "CODE_SYMBOL", Map.of("kind", "HTTP_ROUTE",
+                    "predicates", List.of(Map.of("operation", "PATH", "argument", path, "line", 3))),
+                    evidence(TARGET_ID, "gateway"));
+            var result = callerInteraction(store(facts.services, List.of(facts.call, facts.endpoint, route),
+                    List.of(facts.exposure)));
+            assertThat(result.status()).isEqualTo(path.startsWith("/v1")
+                    ? InteractionStatus.UNRESOLVED : InteractionStatus.CONFIRMED);
+        }
+    }
+
     private ResolvedInteraction callerInteraction(TestLinkingFactStore store) {
         return interaction(store, CALLER_ID, "CALLS_HTTP");
     }

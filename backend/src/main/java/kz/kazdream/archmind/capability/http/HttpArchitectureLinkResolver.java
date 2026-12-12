@@ -38,7 +38,7 @@ import org.springframework.stereotype.Component;
 public final class HttpArchitectureLinkResolver implements ArchitectureLinkResolver, ImpactRules {
 
     public static final String RESOURCE_KIND = "API_ENDPOINT";
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.1.0";
 
     private static final Logger LOGGER =
             LoggerFactory.getLogger(HttpArchitectureLinkResolver.class);
@@ -54,12 +54,12 @@ public final class HttpArchitectureLinkResolver implements ArchitectureLinkResol
     /**
      * A call site resolves against another service's endpoint, so endpoints and
      * their exposures are needed from peers as well. Peers are needed only as an
-     * index: matching consumes a method and a path, and the sources that justify
-     * a match are loaded afterwards for the endpoints that actually matched.
+     * index: matching consumes a method, a path and possible route predicates.
+     * Sources are loaded afterwards for the endpoints that actually matched.
      */
     private static final RequiredLinkingFacts REQUIRED_FACTS = RequiredLinkingFacts.builder()
             .nodes(LinkingFactRequirement.of(FULL, IDENTITY), ENDPOINT_NODE)
-            .nodes(LinkingFactRequirement.ownOnly(FULL), CODE_SYMBOL_NODE)
+            .nodes(LinkingFactRequirement.of(FULL, IDENTITY), CODE_SYMBOL_NODE)
             .relations(LinkingFactRequirement.of(FULL, IDENTITY), EXPOSES)
             .build();
 
@@ -411,11 +411,17 @@ public final class HttpArchitectureLinkResolver implements ArchitectureLinkResol
         }
     }
 
-    private record EndpointIndex(Map<EndpointKey, List<IndexedEndpoint>> byKey) {
+    private record EndpointIndex(Map<EndpointKey, List<IndexedEndpoint>> byKey,
+                                 Map<UUID, List<LinkingNodeIdentity>> routes) {
 
         private static EndpointIndex create(List<LinkingNodeIdentity> endpoints) {
             Map<EndpointKey, List<IndexedEndpoint>> byKey = new LinkedHashMap<>();
+            Map<UUID, List<LinkingNodeIdentity>> routes = new LinkedHashMap<>();
             for (LinkingNodeIdentity endpoint : endpoints) {
+                if (CODE_SYMBOL_NODE.equals(endpoint.type()) && "HTTP_ROUTE".equals(endpoint.attributes().get("kind"))) {
+                    routes.computeIfAbsent(endpoint.serviceId(), ignored -> new ArrayList<>()).add(endpoint);
+                    continue;
+                }
                 if (!isResolvedEndpoint(endpoint.type(), endpoint.attributes())) {
                     continue;
                 }
@@ -425,7 +431,7 @@ public final class HttpArchitectureLinkResolver implements ArchitectureLinkResol
                 byKey.computeIfAbsent(key, ignored -> new ArrayList<>())
                         .add(new IndexedEndpoint(endpoint, segments));
             }
-            return new EndpointIndex(Map.copyOf(byKey));
+            return new EndpointIndex(Map.copyOf(byKey), Map.copyOf(routes));
         }
 
         /** The endpoint this call matches, or nothing when the match is ambiguous. */
@@ -441,7 +447,13 @@ public final class HttpArchitectureLinkResolver implements ArchitectureLinkResol
                     .map(IndexedEndpoint::endpoint)
                     .limit(2)
                     .toList();
-            return matching.size() == 1 ? matching.getFirst() : null;
+            if (matching.size() != 1) return null;
+            // A gateway may also expose a local handler. Only the selected environment can
+            // disambiguate interception, and any forwarding must remain a separate hop.
+            for (var route : routes.getOrDefault(targetServiceId, List.of())) {
+                if (HttpRouteResolver.couldIntercept(method, callPath, route.attributes())) return null;
+            }
+            return matching.getFirst();
         }
     }
 }

@@ -1,0 +1,10 @@
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: resource-route
+              uri: http://consumer-service
+              predicates: [Path=/edge/api/resources/**, Method=GET]
+              filters: [StripPrefix=1]
