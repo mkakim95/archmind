@@ -3,6 +3,7 @@ package kz.kazdream.archmind.servicecatalog.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogLookup;
@@ -22,12 +23,13 @@ class BranchReconciliationServiceTest {
         var id = UUID.randomUUID();
         var service = new CatalogServiceReference(id, "source-service", SourceProvider.GITHUB,
                 "https://example.org/team/source-service.git", 22L, "custom", true);
-        when(store.nextBranch(900)).thenReturn(Optional.of(id));
+        var check = new JdbcImportStore.BranchCheck(id, Instant.now());
+        when(store.nextBranch(900)).thenReturn(Optional.of(check));
         when(catalog.findService(id)).thenReturn(Optional.of(service));
         doThrow(new SourceClientException(SourceFailureType.ACCESS_DENIED, "private"))
                 .when(indexing).reconcile(service);
         assertThat(new BranchReconciliationService(store, catalog, indexing).runOne(900)).isTrue();
-        verify(store).branchResult(id, "ACCESS_DENIED");
+        verify(store).branchFailure(check, "ACCESS_DENIED");
         verify(catalog).findService(id);
         verifyNoMoreInteractions(catalog);
     }

@@ -6,6 +6,7 @@ import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import kz.kazdream.archmind.indexing.application.IncrementalIndexingScheduler;
 import kz.kazdream.archmind.indexing.application.IndexingJobLifecycle;
@@ -15,6 +16,9 @@ import kz.kazdream.archmind.indexing.domain.IndexingProgress;
 import kz.kazdream.archmind.indexing.domain.IndexingTrigger;
 import kz.kazdream.archmind.servicecatalog.application.CatalogServiceReference;
 import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogIndexingStatusPort;
+import kz.kazdream.archmind.servicecatalog.application.port.out.BranchIndexingPort.Observation;
+import kz.kazdream.archmind.servicecatalog.infrastructure.persistence.JdbcImportStore;
+import org.springframework.jdbc.core.JdbcTemplate;
 import kz.kazdream.archmind.source.application.PushWebhookService;
 import kz.kazdream.archmind.source.application.SourceRepositoryClients;
 import kz.kazdream.archmind.source.application.port.out.ActiveSourceRepositoryLookup.ActiveSourceRepository;
@@ -169,13 +173,18 @@ class JdbcWebhookConvergenceIT extends IndexDatabase {
 
     @Test
     void scheduledCheckRecoversMissingDeliveryAndSubsequentRewrite() {
+        var repositoryId = jdbc.sql("SELECT repository_id FROM service_catalog_entry").query(UUID.class).single();
+        var branchId = jdbc.sql("SELECT indexed_branch_id FROM service_catalog_entry").query(UUID.class).single();
         var reference = new CatalogServiceReference(service, "source-service", REPO.provider(),
-                REPO.repositoryUrl(), REPO.requireProjectId(), "main", true);
+                REPO.repositoryUrl(), REPO.requireProjectId(), "main", true, A, repositoryId, branchId);
         head.set(A);
-        scheduler.reconcile(reference);
+        var observation = scheduler.reconcile(reference);
+        assertThat(observation.sha()).isEqualTo(A);
+        assertThat(observation.repositoryId()).isEqualTo(repositoryId);
+        assertThat(observation.branchId()).isEqualTo(branchId);
         assertThat(jobs.findActive()).isEmpty();
         head.set(B);
-        scheduler.reconcile(reference);
+        assertThat(scheduler.reconcile(reference).sha()).isEqualTo(B);
         var first = claim();
         scheduler.reconcile(reference);
         assertThat(jobs.findActive()).extracting(IndexingJob::id).containsExactly(first.id());
@@ -189,6 +198,25 @@ class JdbcWebhookConvergenceIT extends IndexDatabase {
         assertThat(restored.targetCommitSha()).isEqualTo(B);
         assertThat(restored.type()).isEqualTo(IndexingJobType.FULL);
         complete(restored);
+    }
+
+    @Test
+    void onlyNewSamplesForTheCurrentBindingAndPollCanReplaceHistory() {
+        var store = new JdbcImportStore(new JdbcTemplate(db));
+        var check = store.nextBranch(900).orElseThrow();
+        var repository = jdbc.sql("SELECT repository_id FROM service_catalog_entry").query(UUID.class).single();
+        var branch = jdbc.sql("SELECT indexed_branch_id FROM service_catalog_entry").query(UUID.class).single();
+        var now = Instant.now();
+        store.branchResult(check, new Observation(repository, branch, A, now));
+        store.branchResult(check, new Observation(repository, branch, B, now.minusSeconds(1)));
+        store.branchResult(check, new Observation(repository, UUID.randomUUID(), B, now.plusSeconds(1)));
+        jdbc.sql("UPDATE branch_head_check SET due_at=now()").update();
+        var next = store.nextBranch(900).orElseThrow();
+        store.branchFailure(next, "ACCESS_DENIED");
+        store.branchResult(check, new Observation(repository, branch, B, now.plusSeconds(2)));
+        assertThat(jdbc.sql("SELECT observed_sha FROM branch_head_check").query(String.class).single()).isEqualTo(A);
+        assertThat(jdbc.sql("SELECT error_code FROM branch_head_check").query(String.class).single())
+                .isEqualTo("ACCESS_DENIED");
     }
 
     private void deliver(String before, String after) {

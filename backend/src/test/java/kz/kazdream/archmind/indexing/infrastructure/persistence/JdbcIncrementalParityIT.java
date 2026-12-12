@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import kz.kazdream.archmind.indexing.application.IndexingJobLifecycle;
 import kz.kazdream.archmind.indexing.application.SingleIndexingWorker;
 import kz.kazdream.archmind.indexing.domain.*;
+import kz.kazdream.archmind.operations.application.OperationsQuery;
 import kz.kazdream.archmind.servicecatalog.application.RegisterServiceCommand;
 import kz.kazdream.archmind.servicecatalog.application.ServiceCatalogService;
 import kz.kazdream.archmind.servicecatalog.application.port.out.SourceRepositoryValidationPort;
@@ -47,6 +48,7 @@ class JdbcIncrementalParityIT {
                 void receive(String payload) {}
             }
             """;
+    @Autowired OperationsQuery operations;
     @Autowired ServiceCatalogService catalog;
     @Autowired IndexingJobLifecycle jobs;
     @Autowired SingleIndexingWorker worker;
@@ -63,6 +65,37 @@ class JdbcIncrementalParityIT {
                 SourceRepositoryValidationPort.RepositoryValidationResult.success("GitHub"));
         service = catalog.register(new RegisterServiceCommand("consumer-service", "GITHUB",
                 "https://github.example/team/consumer-service", 817L, "main", null, true)).id();
+    }
+
+    @Test
+    void publicationHealthIsIndependentOfAnalyzerSupport() {
+        snapshot(A, Map.of("docs/openapi.yaml", """
+                openapi: 3.0.3
+                paths:
+                  /api/resources:
+                    get:
+                      operationId: listResources
+                      responses:
+                        '200':
+                          description: OK
+                """));
+        index(null, A);
+        assertThat(facts()).anyMatch(row -> row.contains("api:GET:/api/resources") && row.contains("docs/openapi.yaml"));
+        assertThat(sample().publishedSha()).isEqualTo(A);
+
+        snapshot(B, Map.of("example.unknown", "GET /api/resources"));
+        jobs.accept(new IndexingJobRequest(service, SourceProvider.GITHUB, 817L, "main", A,
+                B, IndexingJobType.FULL, IndexingTrigger.MANUAL, null, Instant.now()));
+        assertThat(worker.runOne()).isTrue();
+        assertThat(facts()).isEmpty();
+        var row = sample();
+        assertThat(row.publishedSha()).isEqualTo(B);
+        assertThat(row.reasons()).contains("HEAD_UNKNOWN", "EMBEDDINGS_DISABLED");
+    }
+
+    private OperationsQuery.Item sample() {
+        return operations.read(0, 100, Instant.now()).items().stream()
+                .filter(item -> item.serviceId().equals(service)).findFirst().orElseThrow();
     }
 
     @Test

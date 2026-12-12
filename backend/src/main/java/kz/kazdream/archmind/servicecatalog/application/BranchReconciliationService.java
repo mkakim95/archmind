@@ -24,17 +24,21 @@ public class BranchReconciliationService {
     public boolean runOne(long intervalSeconds) {
         var candidate = store.nextBranch(intervalSeconds);
         if (candidate.isEmpty()) return false;
-        var id = candidate.get();
-        String error = null;
+        var check = candidate.get();
+        var id = check.serviceId();
+        String error;
         try {
-            catalog.findService(id).filter(CatalogServiceReference::active).ifPresent(indexing::reconcile);
+            var service = catalog.findService(id).filter(CatalogServiceReference::active);
+            if (service.isEmpty()) return true;
+            store.branchResult(check, indexing.reconcile(service.get()));
+            return true;
         } catch (SourceClientException e) {
             error = e.failureType().name();
         } catch (RuntimeException e) {
             error = "CHECK_FAILED";
         }
-        if (error != null) LOG.warn("Branch check failed service={} reason={}", id, error);
-        store.branchResult(id, error);
+        LOG.warn("Branch check failed service={} reason={}", id, error);
+        store.branchFailure(check, error);
         return true;
     }
 }

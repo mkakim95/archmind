@@ -381,6 +381,8 @@ public class ServiceCatalogService
                 configuration.providerProjectId(),
                 configuration.indexedBranch(),
                 configuration.active(),
-                configuration.lastIndexedCommit());
+                configuration.lastIndexedCommit(),
+                configuration.repositoryId(),
+                configuration.indexedBranchId());
     }
 }

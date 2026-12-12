@@ -1,11 +1,14 @@
 package kz.kazdream.archmind.servicecatalog.infrastructure.persistence;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import kz.kazdream.archmind.servicecatalog.application.CatalogConflictException;
 import kz.kazdream.archmind.servicecatalog.application.port.out.BranchIndexingPort.InitialIndex;
+import kz.kazdream.archmind.servicecatalog.application.port.out.BranchIndexingPort.Observation;
 import kz.kazdream.archmind.source.application.port.out.RepositoryDiscoveryClient.Entry;
 import kz.kazdream.archmind.source.domain.SourceProvider;
 import org.springframework.http.HttpStatus;
@@ -141,20 +144,38 @@ public class JdbcImportStore {
                 """, code, item.id(), item.lease());
     }
 
-    public Optional<UUID> nextBranch(long seconds) {
-        return jdbc.queryForList("""
+    public record BranchCheck(UUID serviceId, Instant dueAt) {}
+
+    public Optional<BranchCheck> nextBranch(long seconds) {
+        return jdbc.query("""
                 INSERT INTO branch_head_check(service_id,due_at)
                 SELECT r.id, now() + make_interval(secs => ? * (0.9+random()*0.2))
                 FROM registered_service r JOIN service_catalog_entry c ON c.service_id=r.id
                 LEFT JOIN branch_head_check h ON h.service_id=r.id
                 WHERE r.status='ACTIVE' AND (h.due_at IS NULL OR h.due_at<=now())
                 ORDER BY h.due_at NULLS FIRST,r.id LIMIT 1
-                ON CONFLICT (service_id) DO UPDATE SET due_at=excluded.due_at
-                WHERE branch_head_check.due_at<=now() RETURNING service_id
-                """, UUID.class, seconds).stream().findFirst();
+                ON CONFLICT (service_id) DO UPDATE SET due_at=excluded.due_at, checked_at=NULL
+                WHERE branch_head_check.due_at<=now() RETURNING service_id, due_at
+                """, (rs, n) -> new BranchCheck(rs.getObject(1, UUID.class), rs.getTimestamp(2).toInstant()),
+                seconds).stream().findFirst();
     }
 
-    public void branchResult(UUID serviceId, String code) {
-        jdbc.update("UPDATE branch_head_check SET checked_at=now(),error_code=? WHERE service_id=?", code, serviceId);
+    // The reserved deadline fences late completions from a previous poll.
+    public void branchResult(BranchCheck check, Observation sample) {
+        jdbc.update("""
+                UPDATE branch_head_check h
+                SET checked_at=now(), error_code=NULL, observed_repository_id=c.repository_id,
+                    observed_branch_id=c.indexed_branch_id, observed_sha=?, observed_at=?
+                FROM service_catalog_entry c JOIN registered_service r ON r.id=c.service_id
+                WHERE h.service_id=c.service_id AND r.status='ACTIVE' AND h.service_id=? AND h.due_at=?
+                  AND c.repository_id=? AND c.indexed_branch_id=?
+                  AND (h.observed_at IS NULL OR h.observed_at < ?)
+                """, sample.sha(), Timestamp.from(sample.sampledAt()), check.serviceId(), Timestamp.from(check.dueAt()),
+                sample.repositoryId(), sample.branchId(), Timestamp.from(sample.sampledAt()));
+    }
+
+    public void branchFailure(BranchCheck check, String code) {
+        jdbc.update("UPDATE branch_head_check SET checked_at=now(),error_code=? WHERE service_id=? AND due_at=?",
+                code, check.serviceId(), Timestamp.from(check.dueAt()));
     }
 }

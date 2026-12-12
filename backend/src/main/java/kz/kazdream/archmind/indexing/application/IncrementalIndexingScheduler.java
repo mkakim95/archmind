@@ -1,5 +1,6 @@
 package kz.kazdream.archmind.indexing.application;
 
+import java.time.Instant;
 import java.util.Objects;
 import kz.kazdream.archmind.servicecatalog.application.port.out.BranchIndexingPort;
 import kz.kazdream.archmind.indexing.application.port.out.LegacyIndexRecoveryStore;
@@ -67,23 +68,29 @@ public class IncrementalIndexingScheduler implements SourceChangeEventSink, Manu
     }
 
     @Override
-    public void reconcile(CatalogServiceReference service) {
+    public Observation reconcile(CatalogServiceReference service) {
         var repository = coordinates(service);
         var client = clients.forRepository(repository);
         var sample = client.getBranch(repository, service.indexedBranch());
         if (!sample.name().equals(service.indexedBranch())) throw unexpectedBranch();
+        var first = new Observation(service.repositoryId(), service.indexedBranchId(), sample.headCommitSha(), Instant.now());
         var observed = lifecycle.observeBranch(service.serviceId(), sample.headCommitSha());
-        if (sample.headCommitSha().equals(observed.tip())) return;
+        if (!observed.branchId().equals(service.indexedBranchId())) {
+            throw new SourceClientException(SourceFailureType.TRANSIENT_FAILURE, "Branch binding changed");
+        }
+        if (sample.headCommitSha().equals(observed.tip())) return first;
 
         // Sample again after observing publication. The existing guarded admission
         // rechecks both the published generation and the reachable queue under lock.
         var head = client.getBranch(repository, service.indexedBranch());
         if (!head.name().equals(service.indexedBranch())) throw unexpectedBranch();
-        if (head.headCommitSha().equals(observed.tip())) return;
+        var last = new Observation(service.repositoryId(), service.indexedBranchId(), head.headCommitSha(), Instant.now());
+        if (head.headCommitSha().equals(observed.tip())) return last;
         var request = new IndexingJobRequest(service.serviceId(), service.provider(), service.providerProjectId(),
                 head.name(), observed.head(), head.headCommitSha(), IndexingJobType.FULL,
                 IndexingTrigger.WEBHOOK, null, null);
         lifecycle.acceptWebhook(request, observed);
+        return last;
     }
 
     @Override
