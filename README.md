@@ -473,6 +473,66 @@ rate limits and transient failures return retryable service-unavailable
 responses, while missing or mismatched projects and branches are rejected as
 permanent configuration errors.
 
+## Organization discovery
+
+Discovery is off by default. The current sign-in adapter supports one explicitly
+configured local operator. Use it in an isolated pilot. Repository-wide access
+enforcement and production identity integration remain separate work. The
+inherited access count shows enabled principals with a grant on the target
+group or an ancestor. Discovery grants no access to the provider and a listing
+does not establish that a repository is deployed.
+
+1. Configure the Gitea v1 API base above and a read-only token for approved
+   organizations, repository metadata, branches and source. Confirm the
+   installation's generated OpenAPI, pagination headers and HTTP clone URL
+   origin against that base. Only one installation is supported.
+2. Keep authentication enabled. Change **both** `ARCHMIND_AUTH_USERNAME` and
+   `ARCHMIND_AUTH_PASSWORD` from the shipped defaults. Apply the migrations with
+   discovery off. Provision the approved local operator explicitly. For example,
+   in psql replace `pilot-operator` with the configured username.
+
+   ```sql
+   WITH principal AS (
+       INSERT INTO access_principal (issuer, subject, enabled)
+       VALUES ('local', 'pilot-operator', true)
+       RETURNING id
+   )
+   INSERT INTO administrator_grant (principal_id) SELECT id FROM principal;
+   ```
+
+3. Set `ARCHMIND_DISCOVERY_ENABLED=true`, restart, sign in and open discovery
+   from the service catalog. Add the approved organization and optionally a
+   catalog group. Run a scan and review the latest complete preview. Scans
+   request 50 repositories per page and stop at 2,000 pages or 50,000 entries.
+   A newer scan supersedes the previous preview even when it fails.
+4. Select up to 1,000 new projects and override conflicting names. Archived,
+   empty, forked and branchless repositories are ineligible. Existing entries,
+   including inactive ones, retain their group, branch and activation state.
+   The import receipt shows registration and the initial pinned indexing job
+   separately. Retry failed import items from the receipt. Use the catalog's
+   reindex action for an indexing job that failed after acceptance.
+
+| Environment variable | Default | Effect |
+| --- | --- | --- |
+| `ARCHMIND_DISCOVERY_SCHEDULING_ENABLED` | `false` | Scan enabled subscriptions automatically. Each defaults to six hours. |
+| `ARCHMIND_DISCOVERY_POLL_DELAY` | `5s` | Delay between scan worker polls, including manual scans. |
+| `ARCHMIND_DISCOVERY_RECONCILIATION_ENABLED` | `false` | Check active catalog branches, including manually registered sources, for missed pushes. |
+| `ARCHMIND_DISCOVERY_RECONCILIATION_INTERVAL` | `15m` | Per-service interval with 10% jitter. Tune to provider capacity. |
+
+The master switch gates all three workers. Pause a subscription to prevent new
+scans and registrations. Configure push webhooks separately using the provider
+instructions below. ArchMind never creates hooks or modifies provider settings.
+Loss of provider access leaves the catalog intact. Inspect `branch_head_check`
+and the application log for branch check failures.
+
+Discovery endpoints are under `/archmind/api/discovery`. Writes require the
+session cookie and `X-ArchMind-Discovery: 1`. Supply only project IDs and optional
+names in `selectedNames` and reuse the same `idempotencyKey` for retries of the
+same request. A changed request under that key returns HTTP 409. Revoke the
+administrator grant to stop access for an existing session. The database keeps
+scan previews, import receipts and authorization events until an operator
+applies a retention policy.
+
 ## Service catalog API
 
 Catalog endpoints are available below the `/archmind` application context. The
