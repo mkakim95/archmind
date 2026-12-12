@@ -25,7 +25,7 @@ final class JavaRestOutboundFactEmitter {
                 observation.startLine(),
                 observation.endLine(),
                 confidence,
-                "outbound:" + observation.symbolKey());
+                "outbound:" + observation.symbolKey()).withInputs(observation.inputs());
         LinkedHashMap<String, Object> attributes = linkedAttributes(
                 "kind", "HTTP_CLIENT_CALL",
                 "client", observation.client(),
@@ -33,7 +33,9 @@ final class JavaRestOutboundFactEmitter {
                 "httpMethod", observation.httpMethod(),
                 "path", observation.path(),
                 "target", observation.target(),
-                "targetIdentity", observation.targetIdentity(),
+                "targetIdentity", observation.staticTarget() ? observation.targetIdentity() : null,
+                "targetProperty", observation.targetProperty(),
+                "targetPath", observation.targetPath(),
                 "targetStatus", observation.staticTarget() ? "PENDING_LINKING" : "UNRESOLVED",
                 "unresolvedReason", observation.staticTarget() ? null : "DYNAMIC_TARGET",
                 "requestType", observation.requestType(),

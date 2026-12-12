@@ -32,13 +32,13 @@ class JavaRestFileAnalyzerTest {
                 fixture("analysis/rest/HttpClientsFixture.java"));
 
         assertThat(analyzer.name()).isEqualTo("java-rest");
-        assertThat(analyzer.version()).isEqualTo("2.0.0");
+        assertThat(analyzer.version()).isEqualTo("3.0.0");
         assertThat(new AnalyzerPipeline(List.of(analyzer)).parserVersion(file))
-                .isEqualTo("java-rest@2.0.0");
+                .isEqualTo("java-rest@3.0.0");
 
         FileAnalysisResult result = analyzer.analyze(file);
         assertThat(AnalyzerPipeline.sha256(result.toString()))
-                .isEqualTo("b92535cedf3a98ba37d743f7f38c45ed993bbc75eb52d1b93bb7e79b94cc2a26");
+                .isEqualTo("ae9574961f5364bff4d5d23ba1fad46bb9b83a4cbe0556bfacf48cac4f39650a");
         assertThat(result.nodes().stream()
                 .filter(node -> node.type() == NodeType.CODE_SYMBOL)
                 .map(JavaRestFileAnalyzerTest::capability)
@@ -123,6 +123,29 @@ class JavaRestFileAnalyzerTest {
         assertThat(result.nodes())
                 .filteredOn(node -> node.attributesJson().contains("WEBCLIENT"))
                 .anySatisfy(node -> assertThat(node.attributesJson()).contains("CreateResource", "Resource"));
+    }
+
+    @Test
+    void resolvesReceiverTypesAndConstantsOnlyWithinTheirLexicalScope() {
+        var result = new JavaRestFileAnalyzer().analyze(input("Calls.java", """
+                import org.springframework.web.client.RestTemplate;
+                class Calls {
+                    static final String URL = "https://first/resources";
+                    RestTemplate client;
+                    void run() { client.getForObject(URL, String.class); }
+                    void shadow(Fake client) { client.getForObject(URL, String.class); }
+                    void dynamic(String URL) { client.getForObject(URL, String.class); }
+                }
+                class Other {
+                    static final String URL = "https://second/resources";
+                    void run(RestTemplate client) { client.getForObject(URL, String.class); }
+                    void unrelated(other.RestTemplate client) { client.getForObject(URL, String.class); }
+                }
+                """));
+        assertThat(result.nodes()).hasSize(3);
+        assertThat(result.nodes().getFirst().attributesJson()).contains("first/resources");
+        assertThat(result.nodes().get(1).attributesJson()).contains("UNRESOLVED").doesNotContain("targetIdentity");
+        assertThat(result.nodes().getLast().attributesJson()).contains("second/resources");
     }
 
     @Test

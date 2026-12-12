@@ -1,6 +1,5 @@
 package kz.kazdream.archmind.analysis.java;
 
-import static kz.kazdream.archmind.analysis.java.JavaRestAstSupport.importsType;
 import static kz.kazdream.archmind.analysis.java.JavaRestAstSupport.methodSymbolKey;
 import static kz.kazdream.archmind.analysis.java.JavaRestAstSupport.qualifiedMethodName;
 import static kz.kazdream.archmind.analysis.java.JavaRestAstSupport.requestType;
@@ -12,8 +11,8 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.expr.AnnotationExpr;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import kz.kazdream.archmind.analysis.java.JavaRestMappings.Mapping;
 import kz.kazdream.archmind.analysis.java.JavaRestResolvedValues.StringValue;
@@ -30,55 +29,40 @@ final class OpenFeignCapabilityExtractor implements JavaRestCapabilityExtractor 
 
     @Override
     public void extract(JavaRestExtractionInput input, JavaAnalysisCollector facts) {
-        analyzeFeignClients(
-                input.ast(),
-                input.constants(),
-                facts);
-    }
-
-    private void analyzeFeignClients(
-            JavaAstExtractionContext ast,
-            Map<String, String> constants,
-            JavaAnalysisCollector facts) {
+        var ast = input.ast();
+        var bindings = input.bindings();
         IndexingFileInput file = ast.file();
         CompilationUnit unit = ast.unit();
-        boolean feignAvailable =
-                importsType(unit, "org.springframework.cloud.openfeign.FeignClient")
-                || unit.findAll(AnnotationExpr.class).stream()
-                .anyMatch(annotation -> annotation.getNameAsString()
-                        .equals("org.springframework.cloud.openfeign.FeignClient"));
-        if (!feignAvailable) {
-            return;
-        }
+        var scope = new HttpReceiverScope(unit);
         for (ClassOrInterfaceDeclaration declaration
                 : unit.findAll(ClassOrInterfaceDeclaration.class)) {
             Optional<AnnotationExpr> feignAnnotation =
                     declaration.getAnnotations().stream()
-                    .filter(annotation -> annotation.getName()
-                            .getIdentifier()
-                            .equals("FeignClient"))
+                    .filter(annotation -> scope.matches(annotation.getNameAsString(),
+                            "org.springframework.cloud.openfeign.FeignClient"))
                     .findFirst();
-            if (feignAnnotation.isEmpty()) {
+            if (!declaration.isInterface() || feignAnnotation.isEmpty()) {
                 continue;
             }
             StringValue declaredName = annotationValue(
                     feignAnnotation.get(),
                     List.of("name", "value"),
-                    constants).orElse(StringValue.unresolved("missing-client-name"));
+                    bindings).orElse(StringValue.unresolved(""));
             StringValue declaredUrl = annotationValue(
                     feignAnnotation.get(),
                     List.of("url"),
-                    constants).orElse(null);
-            List<StringValue> classPaths = mapping(declaration, constants)
+                    bindings).orElse(null);
+            var mapping = mapping(declaration, bindings);
+            List<StringValue> classPaths = mapping
                     .map(Mapping::paths)
                     .orElseGet(() -> annotationValue(
                             feignAnnotation.get(),
                             List.of("path"),
-                            constants)
+                            bindings)
                             .map(List::of)
                             .orElse(List.of(StringValue.resolved(""))));
             for (MethodDeclaration method : declaration.getMethods()) {
-                Optional<Mapping> methodMapping = mapping(method, constants);
+                Optional<Mapping> methodMapping = mapping(method, bindings);
                 if (methodMapping.isEmpty()) {
                     continue;
                 }
@@ -89,22 +73,11 @@ final class OpenFeignCapabilityExtractor implements JavaRestCapabilityExtractor 
                             String path = RestAnalysisSupport.combinePaths(
                                     classPath.value(),
                                     methodPath.value());
-                            String fullTarget = declaredUrl == null
-                                    ? path
-                                    : RestAnalysisSupport.qualifiedUrl(
-                                    declaredUrl.value(),
-                                    path);
-                            String identity = declaredUrl != null
-                                    ? RestAnalysisSupport.targetIdentity(
-                                    declaredUrl.value())
-                                    : declaredName.resolved()
-                                    ? declaredName.value()
-                                    : null;
-                            boolean staticTarget = identity != null
-                                    && methodPath.resolved()
-                                    && classPath.resolved()
-                                    && (declaredUrl == null || declaredUrl.resolved())
-                                    && !RestAnalysisSupport.containsPlaceholder(path);
+                            var binding = bindings.feign(declaredName.value(),
+                                    declaredUrl == null ? null : declaredUrl.value(), path);
+                            var inputs = new ArrayList<>(binding.inputs());
+                            inputs.add(bindings.local("feign-client", feignAnnotation.get()));
+                            mapping.ifPresent(m -> inputs.add(bindings.local("feign-path", m.annotation())));
                             int start = Math.min(
                                     ast.line(methodMapping.get().annotation(), true),
                                     ast.line(method, true));
@@ -121,16 +94,19 @@ final class OpenFeignCapabilityExtractor implements JavaRestCapabilityExtractor 
                                                     method),
                                             "OPENFEIGN",
                                             httpMethod,
-                                            path,
-                                            fullTarget,
-                                            identity,
+                                            binding.path(),
+                                            binding.target(),
+                                            binding.identity(),
                                             requestType(method),
                                             method.getType().toString(),
                                             unwrapType(method.getType()),
                                             start,
                                             end,
-                                            staticTarget,
-                                            methodMapping.get().conditional()));
+                                            binding.resolved(),
+                                            methodMapping.get().conditional(),
+                                            inputs,
+                                            binding.targetProperty(),
+                                            binding.targetPath()));
                         }
                     }
                 }

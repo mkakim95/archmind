@@ -4,21 +4,33 @@ import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
 import java.util.Locale;
 import kz.kazdream.archmind.indexing.application.port.out.FileAnalyzer;
+import kz.kazdream.archmind.indexing.application.port.out.RepositoryContextCollector;
 import kz.kazdream.archmind.indexing.domain.analysis.FileAnalysisResult;
 import kz.kazdream.archmind.indexing.domain.analysis.IndexingFileInput;
+import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext;
 import org.springframework.stereotype.Component;
 
 /** Stable file-analyzer boundary delegating REST analysis to capability extractors. */
 @Component
-public final class JavaRestFileAnalyzer implements FileAnalyzer {
+public final class JavaRestFileAnalyzer implements FileAnalyzer.EvidenceBased {
 
     static final String ANALYZER_NAME = "java-rest";
-    static final String VERSION = "2.0.0";
+    static final String VERSION = "3.0.0";
 
+    private final boolean selectedEnvironment;
     private final JavaParser parser;
     private final JavaRestCapabilityExtractors extractors;
 
     public JavaRestFileAnalyzer() {
+        this(false);
+    }
+
+    static JavaRestFileAnalyzer forEnvironment() {
+        return new JavaRestFileAnalyzer(true);
+    }
+
+    private JavaRestFileAnalyzer(boolean selectedEnvironment) {
+        this.selectedEnvironment = selectedEnvironment;
         this.extractors = new JavaRestCapabilityExtractors();
         this.parser = new JavaParser(new ParserConfiguration()
                 .setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE));
@@ -41,10 +53,20 @@ public final class JavaRestFileAnalyzer implements FileAnalyzer {
 
     @Override
     public FileAnalysisResult analyze(IndexingFileInput file) {
+        return analyze(file, RepositoryAnalysisContext.empty());
+    }
+
+    @Override
+    public RepositoryContextCollector contextCollector() {
+        return new HttpBeanCollector();
+    }
+
+    @Override
+    public FileAnalysisResult analyze(IndexingFileInput file, RepositoryAnalysisContext context) {
         var parsed = parser.parse(file.content());
         if (!parsed.isSuccessful()) {
             throw new IllegalArgumentException("Cannot parse Java source for REST analysis");
         }
-        return extractors.extract(file, parsed.getResult().orElseThrow());
+        return extractors.extract(file, parsed.getResult().orElseThrow(), context, selectedEnvironment);
     }
 }

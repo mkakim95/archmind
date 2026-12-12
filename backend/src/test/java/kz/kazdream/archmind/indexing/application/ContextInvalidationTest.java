@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.UUID;
 import kz.kazdream.archmind.analysis.asyncapi.AsyncApiFileAnalyzer;
 import kz.kazdream.archmind.analysis.java.JavaEventDataFileAnalyzer;
+import kz.kazdream.archmind.analysis.java.JavaRestFileAnalyzer;
 import kz.kazdream.archmind.analysis.java.SpringConfigurationFileAnalyzer;
 import kz.kazdream.archmind.analysis.sql.SqlSchemaFileAnalyzer;
 import kz.kazdream.archmind.indexing.domain.analysis.AnalysisInput;
@@ -24,7 +25,8 @@ import tools.jackson.databind.ObjectMapper;
 class ContextInvalidationTest {
     private final UUID service = UUID.randomUUID(), repo = UUID.randomUUID();
     private final AnalyzerPipeline pipeline = new AnalyzerPipeline(List.of(
-            new SpringConfigurationFileAnalyzer(), new JavaEventDataFileAnalyzer(), new SqlSchemaFileAnalyzer()));
+            new SpringConfigurationFileAnalyzer(), new JavaRestFileAnalyzer(),
+            new JavaEventDataFileAnalyzer(), new SqlSchemaFileAnalyzer()));
     private final IndexingFileInput listener = file("Consumer.java", """
             import org.springframework.kafka.annotation.KafkaListener;
             class Consumer {
@@ -32,6 +34,36 @@ class ContextInvalidationTest {
                 void receive(String payload) {}
             }
             """);
+
+    @Test
+    void feignUrlChangesInvalidateOnlyTheClientAndKeepThePropertyOrigin() {
+        var client = file("Source.java", """
+                import org.springframework.cloud.openfeign.FeignClient;
+                import org.springframework.web.bind.annotation.GetMapping;
+                @FeignClient(name="ignored", url="${remote.url}")
+                interface Source { @GetMapping("/resources/{id}") String fetch(); }
+                """);
+        var missing = pipeline.prepareContext(List.of(client));
+        var before = file("application.yml", "remote:\n  url: http://previous-service");
+        var after = file("application.yml", "remote:\n  url: https://user:password@consumer-service/api?debug=hidden");
+        var a = pipeline.prepareContext(List.of(client, before));
+        var b = pipeline.prepareContext(List.of(client, after));
+        assertThat(pipeline.parserVersion(client, a)).isNotIn(
+                pipeline.parserVersion(client, b), pipeline.parserVersion(client, missing));
+        var call = pipeline.analyze(client, b).nodes().stream()
+                .filter(node -> node.attributesJson().contains("HTTP_CLIENT_CALL")).findFirst().orElseThrow();
+        assertThat(call.attributesJson()).contains("consumer-service", "/api/resources/{id}", "PENDING_LINKING")
+                .doesNotContain("user:password", "hidden", "ignored");
+        assertThat(call.evidence().origins()).anyMatch(o -> o.path().equals("application.yml") && o.startLine() == 2)
+                .anyMatch(o -> o.path().equals("Source.java") && o.startLine() == 3);
+        assertThat(pipeline.analyze(client, b).inputs()).extracting(AnalysisInput::key).containsExactly("remote.url");
+        var ambiguous = pipeline.prepareContext(List.of(after, file("application-prod.yml", before.content())));
+        assertThat(pipeline.analyze(client, ambiguous).inputs()).anyMatch(i -> i.state() == State.AMBIGUOUS);
+        for (var context : List.of(missing, ambiguous)) {
+            assertThat(pipeline.analyze(client, context).nodes()).anySatisfy(node ->
+                    assertThat(node.attributesJson()).contains("UNRESOLVED", "remote.url").doesNotContain("ignored"));
+        }
+    }
 
     @Test
     void propertyChangeInvalidatesUnchangedListener() {

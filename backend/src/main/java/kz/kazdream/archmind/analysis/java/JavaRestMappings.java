@@ -30,13 +30,13 @@ final class JavaRestMappings {
 
     static Optional<Mapping> mapping(
             NodeWithAnnotations<?> declaration,
-            Map<String, String> constants) {
+            HttpBindingResolver bindings) {
         for (AnnotationExpr annotation : declaration.getAnnotations()) {
             String name = annotation.getName().getIdentifier();
             String composedMethod = COMPOSED_MAPPINGS.get(name);
             if (composedMethod != null) {
                 return Optional.of(new Mapping(
-                        annotationValues(annotation, List.of("path", "value"), constants),
+                        annotationValues(annotation, List.of("path", "value"), bindings),
                         List.of(composedMethod),
                         hasConditionalMembers(annotation),
                         annotation));
@@ -48,7 +48,7 @@ final class JavaRestMappings {
                         .distinct()
                         .toList();
                 return Optional.of(new Mapping(
-                        annotationValues(annotation, List.of("path", "value"), constants),
+                        annotationValues(annotation, List.of("path", "value"), bindings),
                         methods.isEmpty() ? List.of("ANY") : methods,
                         methods.isEmpty() || hasConditionalMembers(annotation),
                         annotation));
@@ -68,16 +68,16 @@ final class JavaRestMappings {
     private static List<StringValue> annotationValues(
             AnnotationExpr annotation,
             List<String> names,
-            Map<String, String> constants) {
+            HttpBindingResolver bindings) {
         for (String name : names) {
             List<Expression> values = annotationExpressions(annotation, name);
             if (!values.isEmpty()) {
-                return values.stream().map(value -> expressionValue(value, constants)).toList();
+                return values.stream().map(value -> expressionValue(value, bindings)).toList();
             }
         }
         if (annotation.isSingleMemberAnnotationExpr() && names.contains("value")) {
             Expression member = annotation.asSingleMemberAnnotationExpr().getMemberValue();
-            return flatten(member).stream().map(value -> expressionValue(value, constants)).toList();
+            return flatten(member).stream().map(value -> expressionValue(value, bindings)).toList();
         }
         return List.of(StringValue.resolved(""));
     }
@@ -85,16 +85,16 @@ final class JavaRestMappings {
     static Optional<StringValue> annotationValue(
             AnnotationExpr annotation,
             List<String> names,
-            Map<String, String> constants) {
+            HttpBindingResolver bindings) {
         for (String name : names) {
             List<Expression> values = annotationExpressions(annotation, name);
             if (!values.isEmpty()) {
-                return Optional.of(expressionValue(values.getFirst(), constants));
+                return Optional.of(expressionValue(values.getFirst(), bindings));
             }
         }
         if (annotation.isSingleMemberAnnotationExpr() && names.contains("value")) {
             return Optional.of(expressionValue(
-                    annotation.asSingleMemberAnnotationExpr().getMemberValue(), constants));
+                    annotation.asSingleMemberAnnotationExpr().getMemberValue(), bindings));
         }
         return Optional.empty();
     }

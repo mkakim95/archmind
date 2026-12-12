@@ -1,23 +1,18 @@
 package kz.kazdream.archmind.analysis.java;
 
 import static kz.kazdream.archmind.analysis.java.JavaRestMappings.requestMethodName;
-import static kz.kazdream.archmind.analysis.java.JavaRestResolvedValues.expressionValue;
 
-import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
-import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.ClassExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.NameExpr;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import kz.kazdream.archmind.analysis.java.JavaRestResolvedValues.StringValue;
 
 /** WebClient-specific chain, base URL, and payload type recognition. */
 final class JavaWebClientSupport {
@@ -26,25 +21,6 @@ final class JavaWebClientSupport {
             Set.of("bodyToMono", "bodyToFlux", "toEntity", "toEntityList");
 
     private JavaWebClientSupport() {
-    }
-
-    static Map<String, StringValue> webClientBaseUrls(
-            CompilationUnit unit,
-            Map<String, String> constants,
-            Set<String> webClientVariables) {
-        Map<String, StringValue> baseUrls = new LinkedHashMap<>();
-        for (VariableDeclarator variable : unit.findAll(VariableDeclarator.class)) {
-            if (!webClientVariables.contains(variable.getNameAsString()) || variable.getInitializer().isEmpty()) {
-                continue;
-            }
-            for (MethodCallExpr call : variable.getInitializer().get().findAll(MethodCallExpr.class)) {
-                if ((call.getNameAsString().equals("baseUrl") || call.getNameAsString().equals("create"))
-                        && !call.getArguments().isEmpty()) {
-                    baseUrls.put(variable.getNameAsString(), expressionValue(call.getArgument(0), constants));
-                }
-            }
-        }
-        return Map.copyOf(baseUrls);
     }
 
     static Optional<WebClientChain> webClientChain(Expression expression) {

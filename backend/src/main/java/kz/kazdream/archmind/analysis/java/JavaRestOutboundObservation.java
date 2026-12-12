@@ -1,5 +1,8 @@
 package kz.kazdream.archmind.analysis.java;
 
+import java.util.List;
+import kz.kazdream.archmind.indexing.domain.analysis.AnalysisInput;
+
 record JavaRestOutboundObservation(
         String symbolKey,
         String displayName,
@@ -14,5 +17,12 @@ record JavaRestOutboundObservation(
         int startLine,
         int endLine,
         boolean staticTarget,
-        boolean conditional) {
+        boolean conditional,
+        List<AnalysisInput> inputs,
+        String targetProperty,
+        String targetPath) {
+
+    JavaRestOutboundObservation {
+        inputs = List.copyOf(inputs);
+    }
 }

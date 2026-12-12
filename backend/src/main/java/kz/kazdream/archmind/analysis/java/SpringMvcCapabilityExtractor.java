@@ -13,8 +13,8 @@ import static kz.kazdream.archmind.analysis.java.JavaRestMappings.mapping;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import kz.kazdream.archmind.analysis.java.JavaRestMappings.Mapping;
@@ -33,16 +33,8 @@ final class SpringMvcCapabilityExtractor implements JavaRestCapabilityExtractor 
 
     @Override
     public void extract(JavaRestExtractionInput input, JavaAnalysisCollector facts) {
-        analyzeControllers(
-                input.ast(),
-                input.constants(),
-                facts);
-    }
-
-    private void analyzeControllers(
-            JavaAstExtractionContext ast,
-            Map<String, String> constants,
-            JavaAnalysisCollector facts) {
+        var ast = input.ast();
+        var bindings = input.bindings();
         IndexingFileInput file = ast.file();
         CompilationUnit unit = ast.unit();
         for (ClassOrInterfaceDeclaration declaration
@@ -50,11 +42,12 @@ final class SpringMvcCapabilityExtractor implements JavaRestCapabilityExtractor 
             if (!isController(unit, declaration)) {
                 continue;
             }
-            List<StringValue> classPaths = mapping(declaration, constants)
+            var classMapping = mapping(declaration, bindings);
+            List<StringValue> classPaths = classMapping
                     .map(Mapping::paths)
                     .orElse(List.of(StringValue.resolved("")));
             for (MethodDeclaration method : declaration.getMethods()) {
-                Optional<Mapping> methodMapping = mapping(method, constants);
+                Optional<Mapping> methodMapping = mapping(method, bindings);
                 boolean responseBody = hasAnyAnnotation(method, Set.of("ResponseBody"))
                         || hasAnyAnnotation(
                         declaration,
@@ -94,10 +87,12 @@ final class SpringMvcCapabilityExtractor implements JavaRestCapabilityExtractor 
                 for (StringValue classPath : classPaths) {
                     for (StringValue methodPath : methodMapping.get().paths()) {
                         for (String httpMethod : methodMapping.get().methods()) {
-                            String path = RestAnalysisSupport.combinePaths(
+                            String mappingPath = RestAnalysisSupport.combinePaths(
                                     classPath.value(),
                                     methodPath.value());
-                            boolean resolved = classPath.resolved()
+                            var endpoint = bindings.endpoint(mappingPath);
+                            String path = endpoint.path();
+                            boolean resolved = endpoint.resolved() && classPath.resolved()
                                     && methodPath.resolved()
                                     && !RestAnalysisSupport.containsPlaceholder(path);
                             boolean conditional = methodMapping.get().conditional();
@@ -110,18 +105,23 @@ final class SpringMvcCapabilityExtractor implements JavaRestCapabilityExtractor 
                             int end = JavaRestAstSupport.declarationLine(method);
                             String endpointKey =
                                     RestAnalysisSupport.endpointKey(httpMethod, path);
+                            var inputs = new ArrayList<>(List.of(endpoint.input()));
+                            classMapping.ifPresent(m -> inputs.add(bindings.local("controller-path", m.annotation())));
                             AnalyzedEvidence endpointEvidence = evidence(
                                     file,
                                     start,
                                     end,
                                     confidence,
-                                    "controller-endpoint:" + endpointKey + ":" + symbolKey);
+                                    "controller-endpoint:" + endpointKey + ":" + symbolKey)
+                                    .withInputs(inputs);
                             facts.addNode(new AnalyzedNode(
                                     NodeType.API_ENDPOINT,
                                     endpointKey,
                                     RestAnalysisSupport.displayName(httpMethod + " " + path),
                                     AnalysisJson.object(linkedAttributes(
                                             "direction", "INBOUND",
+                                            "contextPathProperty", HttpBindingResolver.CONTEXT_PATH,
+                                            "mappingPath", mappingPath,
                                             "origin", "SPRING_MVC",
                                             "httpMethod", httpMethod,
                                             "path", path,

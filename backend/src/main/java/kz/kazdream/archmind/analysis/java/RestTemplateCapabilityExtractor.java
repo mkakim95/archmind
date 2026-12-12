@@ -1,10 +1,6 @@
 package kz.kazdream.archmind.analysis.java;
 
-import static kz.kazdream.archmind.analysis.java.JavaRestAstSupport.importsType;
 import static kz.kazdream.archmind.analysis.java.JavaRestAstSupport.qualifiedMethodName;
-import static kz.kazdream.archmind.analysis.java.JavaRestAstSupport.rootName;
-import static kz.kazdream.archmind.analysis.java.JavaRestAstSupport.variablesOfType;
-import static kz.kazdream.archmind.analysis.java.JavaRestResolvedValues.expressionValue;
 import static kz.kazdream.archmind.analysis.java.JavaRestTemplateSupport.REST_TEMPLATE_METHODS;
 import static kz.kazdream.archmind.analysis.java.JavaRestTemplateSupport.restTemplateHttpMethod;
 import static kz.kazdream.archmind.analysis.java.JavaRestTemplateSupport.restTemplateRequestType;
@@ -15,8 +11,6 @@ import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import java.util.Map;
-import java.util.Set;
-import kz.kazdream.archmind.analysis.java.JavaRestResolvedValues.StringValue;
 import kz.kazdream.archmind.indexing.application.AnalyzerPipeline;
 import kz.kazdream.archmind.indexing.domain.analysis.IndexingFileInput;
 
@@ -31,42 +25,22 @@ final class RestTemplateCapabilityExtractor implements JavaRestCapabilityExtract
 
     @Override
     public void extract(JavaRestExtractionInput input, JavaAnalysisCollector facts) {
-        analyzeRestTemplateCalls(
-                input.ast(),
-                input.constants(),
-                facts);
-    }
-
-    private void analyzeRestTemplateCalls(
-            JavaAstExtractionContext ast,
-            Map<String, String> constants,
-            JavaAnalysisCollector facts) {
+        var ast = input.ast();
         IndexingFileInput file = ast.file();
         CompilationUnit unit = ast.unit();
         Map<String, String> variableTypes = ast.variableTypes();
-        Set<String> restTemplateVariables =
-                variablesOfType(variableTypes, "RestTemplate");
-        if (!importsType(unit, "org.springframework.web.client.RestTemplate")
-                && variableTypes.values().stream()
-                .noneMatch(type -> type.equals(
-                        "org.springframework.web.client.RestTemplate"))) {
-            return;
-        }
         for (MethodCallExpr call : unit.findAll(MethodCallExpr.class)) {
             if (!REST_TEMPLATE_METHODS.contains(call.getNameAsString())
-                    || call.getScope().isEmpty()
-                    || !restTemplateVariables.contains(
-                    rootName(call.getScope().get()))) {
+                    || call.getScope().isEmpty()) {
                 continue;
             }
-            StringValue url = call.getArguments().isEmpty()
-                    ? StringValue.unresolved("missing-url")
-                    : expressionValue(call.getArgument(0), constants);
+            var receiver = input.bindings().receiver(call.getScope().get(), HttpBindingResolver.REST_TEMPLATE);
+            if (receiver.isEmpty()) {
+                continue;
+            }
+            String url = call.getArguments().isEmpty() ? null : input.bindings().value(call.getArgument(0));
             String method = restTemplateHttpMethod(call);
-            String path = RestAnalysisSupport.pathFromTarget(url.value());
-            String identity = url.resolved()
-                    ? RestAnalysisSupport.targetIdentity(url.value())
-                    : null;
+            var binding = receiver.get().resolve(url);
             MethodDeclaration owner =
                     ast.ancestor(call, MethodDeclaration.class).orElse(null);
             ClassOrInterfaceDeclaration type =
@@ -76,9 +50,13 @@ final class RestTemplateCapabilityExtractor implements JavaRestCapabilityExtract
             String ownerName = owner == null || type == null
                     ? file.path() + "#<initializer>"
                     : qualifiedMethodName(unit, type, owner);
+            // Preserve established literal identities. Configured and dynamic calls are anchored
+            // to the source site so deployment changes cannot rename the observation.
+            String identity = binding.resolved() && binding.targetProperty() == null
+                    ? binding.target() : call.getRange().toString();
             String callKey = "http-call:" + AnalyzerPipeline.sha256(
                     file.path() + ":" + ast.line(call, true)
-                            + ":REST_TEMPLATE:" + method + ":" + url.value());
+                            + ":REST_TEMPLATE:" + method + ":" + identity);
             outbound.add(
                     file,
                     facts,
@@ -87,18 +65,19 @@ final class RestTemplateCapabilityExtractor implements JavaRestCapabilityExtract
                             ownerName + ":" + ast.line(call, true),
                             "REST_TEMPLATE",
                             method,
-                            path,
-                            url.value(),
-                            identity,
+                            binding.path(),
+                            binding.target(),
+                            binding.identity(),
                             restTemplateRequestType(call, variableTypes),
                             restTemplateResponseType(call),
                             restTemplateResponseType(call),
                             ast.line(call, true),
                             ast.line(call, false),
-                            url.resolved()
-                                    && identity != null
-                                    && !RestAnalysisSupport.containsPlaceholder(path),
-                            false));
+                            binding.resolved(),
+                            false,
+                            binding.inputs(),
+                            binding.targetProperty(),
+                            binding.targetPath()));
         }
     }
 }
