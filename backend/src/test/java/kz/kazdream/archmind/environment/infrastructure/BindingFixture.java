@@ -41,7 +41,7 @@ abstract class BindingFixture extends IndexDatabase {
                 """).param(deployment).param(repo).param(branch).param(commit).update();
         jdbc.sql("""
                 INSERT INTO service_catalog_entry(service_id,repository_id,indexed_branch_id,provider,provider_project_id,
-                    last_indexed_commit,last_indexing_status) VALUES (?,?,?,'GITHUB',2,repeat('b',40),'SUCCEEDED')
+                    last_indexed_commit,last_indexing_status,deployment_only) VALUES (?,?,?,'GITHUB',2,repeat('b',40),'SUCCEEDED',true)
                 """).param(deployment).param(repo).param(branch).update();
     }
 }

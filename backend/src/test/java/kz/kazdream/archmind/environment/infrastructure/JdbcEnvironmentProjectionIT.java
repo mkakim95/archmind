@@ -45,4 +45,27 @@ class JdbcEnvironmentProjectionIT extends ProjectionFixture {
         assertThat(refresh.current("stage")).isEmpty();
         assertThat(jdbc.sql("select count(*) from active_code_chunk").query(Integer.class).single()).isEqualTo(4);
     }
+
+    @Test void cancellingAClaimBeforePublicationDiscardsTheCalculation() {
+        prepare();
+        duringRead = () -> {
+            store.cancel("stage");
+            store.cancel("prod");
+        };
+        assertThat(refresh.runOne()).isTrue();
+        assertThat(refresh.runOne()).isFalse();
+        assertThat(jdbc.sql("SELECT count(*) FROM environment_revision").query(Integer.class).single()).isZero();
+    }
+
+    @Test void disabledAdapterHidesAnExistingProjection() {
+        prepare();
+        drain();
+        var disabled = new EnvironmentProperties(true,
+                List.of(new EnvironmentProperties.Source(SourceProvider.GITHUB, 2)), List.of(binding("stage")));
+        var bindings = new JdbcBindingStore(jdbc, disabled, List.of(new DeploymentSelectors.Validator()));
+        var unavailable = new EnvironmentRefresh(bindings, new BindingResolver(bindings), store,
+                (repository, sha) -> { throw new AssertionError(); }, List.of(), List.of(new SpringEnvironmentResolver()));
+        assertThat(unavailable.current("stage")).isEmpty();
+        assertThat(unavailable.runOne()).isFalse();
+    }
 }

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { authenticated, signOut } from '@/auth/session'
+import EnvironmentPicker from '@/components/EnvironmentPicker.vue'
 import GlobalFactSearch from '@/components/GlobalFactSearch.vue'
 import ScrollProgressRail from '@/components/ScrollProgressRail.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
@@ -17,6 +18,15 @@ const signingOut = ref(false)
 // The sign-in page is its own full-height screen: no navigation to offer while
 // there is nothing yet to navigate to.
 const showShell = computed(() => route.name !== 'login')
+
+const scoped = computed(() => showShell.value &&
+  (route.query?.environment !== undefined || route.query?.revision !== undefined))
+
+function destination(path: string) {
+  if (!scoped.value) return path
+  const { environment, revision } = route.query
+  return { path, query: { environment, revision } }
+}
 
 async function leave() {
   if (signingOut.value) return
@@ -35,7 +45,7 @@ async function leave() {
   <div class="app-shell">
     <ScrollProgressRail v-if="showShell" />
     <header v-if="showShell" class="app-header">
-      <RouterLink class="brand" to="/chat" :aria-label="t('app.brandAria')">
+      <RouterLink class="brand" :to="destination('/chat')" :aria-label="t('app.brandAria')">
         <span class="brand-mark" aria-hidden="true">
           <img src="@/assets/archmind-mark.svg" alt="">
         </span>
@@ -46,23 +56,23 @@ async function leave() {
 
       <nav :aria-label="t('app.primaryNavigation')">
         <RouterLink
-          to="/chat"
+          :to="destination('/chat')"
           :class="{ 'router-link-active': route.path?.startsWith('/chat') }"
         >
           {{ t('app.chat') }}
         </RouterLink>
         <RouterLink
-          to="/services"
+          :to="destination('/services')"
           :class="{ 'router-link-active': route.path?.startsWith('/services') }"
         >
           {{ t('app.services') }}
         </RouterLink>
-        <RouterLink to="/map">{{ t('map.nav') }}</RouterLink>
+        <RouterLink :to="destination('/map')">{{ t('map.nav') }}</RouterLink>
         <RouterLink to="/operations">{{ t('operations.nav') }}</RouterLink>
       </nav>
 
       <div class="header-actions">
-        <GlobalFactSearch v-if="authenticated" />
+        <GlobalFactSearch v-if="authenticated && !scoped" />
         <ThemeToggle />
         <button
           v-if="authenticated"
@@ -98,7 +108,8 @@ async function leave() {
     </header>
 
     <main id="main-content" ref="mainContent" tabindex="-1">
-      <RouterView />
+      <EnvironmentPicker v-if="showShell && authenticated" :scoped="scoped" />
+      <RouterView v-if="!scoped" />
     </main>
   </div>
 </template>

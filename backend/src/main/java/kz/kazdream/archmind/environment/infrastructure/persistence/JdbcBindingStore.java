@@ -87,6 +87,7 @@ public class JdbcBindingStore implements BindingResolver.Inputs {
                 JOIN indexed_commit i ON i.id = p.indexed_commit_id
                 JOIN repository_branch branch ON branch.id = p.indexed_branch_id AND branch.status = 'ACTIVE'
                 WHERE b.id = ? AND b.configuration_digest = ?
+                  AND c.deployment_only = (p.repository_id = b.deployment_repository_id)
                 ORDER BY deployment
                 """).params(binding.id(), binding.digest()).query((rs, row) -> {
                     if (properties.deploymentOnly(SourceProvider.of(rs.getString("provider")),

@@ -2,6 +2,7 @@ package kz.kazdream.archmind.diagram.infrastructure.web;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.Null;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.LinkedHashSet;
@@ -11,6 +12,7 @@ import kz.kazdream.archmind.diagram.application.DiagramCommand;
 import kz.kazdream.archmind.diagram.domain.DiagramType;
 
 public record GenerateDiagramRequest(
+        @Null String environment, @Null String revision,
         @NotBlank @Size(max = 8_000) String question,
         @NotEmpty @Size(max = 50) List<@NotNull UUID> serviceIds,
         DiagramType type,

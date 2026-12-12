@@ -2,6 +2,7 @@ package kz.kazdream.archmind.retrieval.infrastructure.web;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.Null;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.List;
@@ -25,5 +26,7 @@ public class ScopeNeighborController {
         return lookup.find(scope.serviceIds());
     }
 
-    public record Scope(@NotEmpty @Size(max = 50) Set<@NotNull UUID> serviceIds) {}
+    public record Scope(
+            @Null String environment, @Null String revision,
+            @NotEmpty @Size(max = 50) Set<@NotNull UUID> serviceIds) {}
 }

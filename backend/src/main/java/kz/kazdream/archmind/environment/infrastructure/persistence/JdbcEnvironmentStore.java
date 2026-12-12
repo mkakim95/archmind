@@ -124,7 +124,6 @@ public class JdbcEnvironmentStore {
         return tx.execute(status -> jdbc.sql("""
                 SELECT coverage FROM environment_revision r WHERE environment=? AND digest=?
                 AND (NOT ? OR EXISTS (SELECT 1 FROM environment_current c WHERE c.digest=r.digest))
-                FOR SHARE
                 """).params(key, digest, current).query(String.class).optional().map(json -> {
             var inputs = jdbc.sql("SELECT * FROM environment_input WHERE digest=? ORDER BY repository_id")
                     .param(digest).query((rs, n) -> new InputRevision(rs.getObject(2, UUID.class),
@@ -151,5 +150,30 @@ public class JdbcEnvironmentStore {
                     AND NOT EXISTS (SELECT 1 FROM environment_current c WHERE c.digest=r.digest)
                     AND NOT EXISTS (SELECT 1 FROM environment_turn t WHERE t.digest=r.digest) LIMIT 50)
                 """).update();
+    }
+
+    public record Member(UUID id, String name) {}
+    public record SavedTurn(UUID sessionId, UUID serviceId) {}
+
+    public List<Member> members(String key) {
+        return jdbc.sql("""
+                SELECT s.id,s.display_name FROM environment_binding b
+                JOIN registered_service s ON s.id=b.application_service_id AND s.status='ACTIVE'
+                WHERE b.environment=? ORDER BY s.display_name,s.id
+                """).param(key).query((rs, n) -> new Member(rs.getObject(1, UUID.class), rs.getString(2))).list();
+    }
+
+    public boolean saveTurn(UUID turn, UUID session, String key, String digest, UUID service, boolean continuation) {
+        return jdbc.sql("""
+                INSERT INTO environment_turn(id, session_id, environment, digest, service_id)
+                SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM environment_current WHERE environment=? AND digest=?)
+                AND (NOT ? OR EXISTS (SELECT 1 FROM environment_turn WHERE session_id=? AND environment=? AND digest=?))
+                """).params(turn, session, key, digest, service, key, digest, continuation, session, key, digest).update() == 1;
+    }
+
+    public Optional<SavedTurn> turn(UUID id, String key, String digest) {
+        return jdbc.sql("SELECT session_id, service_id FROM environment_turn WHERE id=? AND environment=? AND digest=?")
+                .params(id, key, digest).query((rs, n) -> new SavedTurn(rs.getObject(1, UUID.class),
+                        rs.getObject(2, UUID.class))).optional();
     }
 }
