@@ -6,12 +6,26 @@ import static org.mockito.Mockito.*;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import kz.kazdream.archmind.indexing.infrastructure.IndexWorkerProperties;
 import org.junit.jupiter.api.Test;
 
 class IndexDispatcherTest {
     private final SingleIndexingWorker worker = mock(SingleIndexingWorker.class);
+
+    @Test
+    void waitsForProjectionStartupBeforeFirstClaim() {
+        var ready = new AtomicBoolean();
+        var limits = new IndexWorkerProperties(1, Duration.ofSeconds(5));
+        try (var dispatcher = new IndexDispatcher(worker, limits, ready::get)) {
+            dispatcher.poll();
+            verify(worker, after(100).never()).runOne();
+            ready.set(true);
+            dispatcher.poll();
+            verify(worker, timeout(5000)).runOne();
+        }
+    }
 
     @Test
     void rejectsUnsafeLimits() {
