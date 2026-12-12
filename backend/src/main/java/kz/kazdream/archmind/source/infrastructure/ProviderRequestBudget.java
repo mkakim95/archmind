@@ -14,6 +14,7 @@ import kz.kazdream.archmind.source.application.port.out.SourceClientException;
 import kz.kazdream.archmind.source.application.port.out.SourceFailureType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** Process-local limits shared by all clients of a configured API origin. */
 @Component
@@ -39,10 +40,13 @@ public final class ProviderRequestBudget {
 
     public <T> T execute(URI origin, Supplier<T> request) {
         Window window = windows.computeIfAbsent(new Origin(origin), ignored -> new Window());
-        long deadline = System.nanoTime() + waitNanos;
+        // Catalog validation may already hold a database connection. A zero-time timed
+        // acquire preserves semaphore fairness without queuing inside that transaction.
+        long timeout = TransactionSynchronizationManager.isActualTransactionActive() ? 0 : waitNanos;
+        long deadline = System.nanoTime() + timeout;
         try {
             window.checkCooldown(clock.instant());
-            if (!window.slots.tryAcquire(waitNanos, TimeUnit.NANOSECONDS)) {
+            if (!window.slots.tryAcquire(timeout, TimeUnit.NANOSECONDS)) {
                 window.checkCooldown(clock.instant());
                 throw deferred(Duration.ofSeconds(1));
             }

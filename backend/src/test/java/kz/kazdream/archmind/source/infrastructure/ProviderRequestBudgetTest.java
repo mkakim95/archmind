@@ -2,6 +2,7 @@ package kz.kazdream.archmind.source.infrastructure;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -30,6 +31,7 @@ import kz.kazdream.archmind.source.infrastructure.gitlab.GitLabProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class ProviderRequestBudgetTest {
     private final URI origin = URI.create("https://git.example/api");
@@ -54,6 +56,32 @@ class ProviderRequestBudgetTest {
                     assertThat(context).hasSingleBean(ProviderRequestBudget.class)
                             .doesNotHaveBean(DiscoveryScheduler.class).doesNotHaveBean(DiscoveryImportScheduler.class);
                     assertThat(context.getBeansOfType(SourceRepositoryClient.class)).hasSize(3);
+                });
+    }
+
+    @Test
+    void activeTransactionUsesAvailableCapacityButNeverQueuesForSlotsOrRate() {
+        when(clock.instant()).thenReturn(Instant.EPOCH);
+        var budget = new ProviderRequestBudget(clock, 1, 1, Duration.ofSeconds(5));
+        assertTimeoutPreemptively(Duration.ofSeconds(1), () -> {
+            TransactionSynchronizationManager.setActualTransactionActive(true);
+            try {
+                assertThat(budget.execute(origin, () -> {
+                    assertDeferred(budget); // The only slot is occupied.
+                    return "ok";
+                })).isEqualTo("ok");
+                assertDeferred(budget); // Slot released, rate window still full.
+            } finally {
+                TransactionSynchronizationManager.setActualTransactionActive(false);
+            }
+        });
+    }
+
+    private void assertDeferred(ProviderRequestBudget budget) {
+        assertThatThrownBy(() -> budget.execute(origin, forbidden))
+                .isInstanceOfSatisfying(SourceClientException.class, failure -> {
+                    assertThat(failure.failureType()).isEqualTo(SourceFailureType.ADMISSION_DELAY);
+                    assertThat(failure.retryAfter()).isEqualTo(Duration.ofSeconds(1));
                 });
     }
 

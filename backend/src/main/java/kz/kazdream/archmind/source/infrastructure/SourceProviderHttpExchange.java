@@ -166,7 +166,7 @@ public final class SourceProviderHttpExchange {
         }
         if (status >= 500) {
             return new SourceClientException(SourceFailureType.TRANSIENT_FAILURE,
-                    providerName + " failed while attempting to " + operation, retryAfter.apply(exception), exception);
+                    providerName + " failed while attempting to " + operation, standardRetryAfter(exception), exception);
         }
         return new SourceClientException(
                 SourceFailureType.INVALID_REQUEST,

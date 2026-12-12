@@ -196,6 +196,19 @@ class RestClientGitHubClientTest {
     }
 
     @Test
+    void serverFailureDoesNotTurnRemainingQuotaIntoACooldown() {
+        server.expect(requestTo(BASE_URL + "/repos/acme/orders"))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+                        .header("X-RateLimit-Remaining", "42")
+                        .header("X-RateLimit-Reset", Long.toString(Instant.now().plusSeconds(3600).getEpochSecond())));
+        server.expect(requestTo(BASE_URL + "/repos/acme/orders"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+        assertFailure(SourceFailureType.TRANSIENT_FAILURE, true, null);
+        assertFailure(SourceFailureType.PROJECT_NOT_FOUND, false, null);
+        server.verify();
+    }
+
+    @Test
     void rateLimitDefersSubsequentCallsWithoutSendingAnotherRequest() {
         server.expect(requestTo(BASE_URL + "/repos/acme/orders"))
                 .andRespond(withStatus(HttpStatus.FORBIDDEN)
