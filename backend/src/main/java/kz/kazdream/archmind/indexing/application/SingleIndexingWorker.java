@@ -144,12 +144,7 @@ public class SingleIndexingWorker {
             technologySummaries.recordTechnologySummary(job, clock.instant());
             unsupportedFactsCleanupAttempted = true;
             files.removeUnsupportedFacts(job.serviceId());
-            lifecycle.embeddingPending(job, progress.current());
-            IndexingProgress result = progress.current();
-            LOGGER.info(
-                    "Indexing analysis complete service={} job={} branch={} commit={} total={} processed={} skipped={} deleted={} embeddingStatus=PENDING",
-                    job.serviceId(), job.id(), job.branch(), job.targetCommitSha(),
-                    result.totalFiles(), result.processedFiles(), result.skippedFiles(), result.deletedFiles());
+            lifecycle.analysisCompleted(job, progress.current());
         } catch (IndexingCancelledException cancelled) {
             // What the run already wrote stays in the index. It is a partial commit, which is why
             // the commit is retired rather than advanced to the branch frontier.
@@ -423,6 +418,7 @@ public class SingleIndexingWorker {
         String parserVersion = combinedParserVersion(input, context);
         var current = files.findCurrent(job.repositoryId(), input.path()).orElse(null);
         if (current != null
+                && !job.requiresFullRefresh()
                 && current.contentHash().equals(input.contentHash())
                 && parserVersion.equals(current.parserVersion())) {
             if (pathToRemove != null && !pathToRemove.equals(input.path())) {

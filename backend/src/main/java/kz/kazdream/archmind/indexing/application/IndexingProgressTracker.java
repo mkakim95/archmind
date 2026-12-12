@@ -18,7 +18,7 @@ import kz.kazdream.archmind.indexing.domain.IndexingProgress;
  * so a healthy job is never mistaken for a stale one.
  *
  * <p>The final counters are not written here. Every run ends in a terminal transition
- * (embedding-pending, retryable, or failed) that persists the progress it is handed, so the last
+ * (completed, retryable, cancelled, or failed) that persists the progress it is handed, so the last
  * outcome always reaches the database even when it falls inside a throttling window.
  */
 final class IndexingProgressTracker {

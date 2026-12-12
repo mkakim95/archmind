@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import kz.kazdream.archmind.indexing.application.port.out.LegacyIndexRecoveryStore;
 import kz.kazdream.archmind.source.application.SourceRepositoryClients;
 import kz.kazdream.archmind.source.application.port.out.SourceRepositoryClient;
 import kz.kazdream.archmind.source.domain.RepositoryCoordinates;
@@ -38,7 +39,8 @@ class IncrementalIndexingSchedulerTest {
     void convertsAnInitialNullBeforeWebhookToAFullSnapshotJob() {
         IndexingJobLifecycle lifecycle = mock(IndexingJobLifecycle.class);
         when(lifecycle.accept(any())).thenReturn(new Acceptance(job(IndexingJobType.FULL), true));
-        var scheduler = new IncrementalIndexingScheduler(lifecycle, clients(mock(SourceRepositoryClient.class)));
+        var scheduler = new IncrementalIndexingScheduler(
+                lifecycle, clients(mock(SourceRepositoryClient.class)), mock(LegacyIndexRecoveryStore.class));
         ArgumentCaptor<IndexingJobRequest> request = ArgumentCaptor.forClass(IndexingJobRequest.class);
 
         scheduler.accept(event(null));
@@ -53,7 +55,8 @@ class IncrementalIndexingSchedulerTest {
     void keepsAWebhookWithAPredecessorIncremental() {
         IndexingJobLifecycle lifecycle = mock(IndexingJobLifecycle.class);
         when(lifecycle.accept(any())).thenReturn(new Acceptance(job(IndexingJobType.INCREMENTAL), true));
-        var scheduler = new IncrementalIndexingScheduler(lifecycle, clients(mock(SourceRepositoryClient.class)));
+        var scheduler = new IncrementalIndexingScheduler(
+                lifecycle, clients(mock(SourceRepositoryClient.class)), mock(LegacyIndexRecoveryStore.class));
         ArgumentCaptor<IndexingJobRequest> request = ArgumentCaptor.forClass(IndexingJobRequest.class);
 
         scheduler.accept(event(BEFORE_SHA));
@@ -72,7 +75,8 @@ class IncrementalIndexingSchedulerTest {
         when(gitLab.getBranch(ORDERS, "main")).thenReturn(new SourceBranch("main", AFTER_SHA));
         when(gitLab.getCommit(ORDERS, AFTER_SHA))
                 .thenReturn(new SourceCommit(AFTER_SHA, NOW.minusSeconds(1), NOW));
-        var scheduler = new IncrementalIndexingScheduler(lifecycle, clients(gitLab));
+        var scheduler = new IncrementalIndexingScheduler(
+                lifecycle, clients(gitLab), mock(LegacyIndexRecoveryStore.class));
         ArgumentCaptor<IndexingJobRequest> request = ArgumentCaptor.forClass(IndexingJobRequest.class);
 
         scheduler.request(new CatalogServiceReference(

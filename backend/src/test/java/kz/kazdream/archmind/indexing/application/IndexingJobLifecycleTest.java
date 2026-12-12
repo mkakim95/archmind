@@ -14,13 +14,13 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
-import kz.kazdream.archmind.indexing.application.port.out.EmbeddingReadinessStore;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingJobRepository;
 import kz.kazdream.archmind.indexing.domain.IndexingCancellation;
 import kz.kazdream.archmind.indexing.domain.IndexingJob;
 import kz.kazdream.archmind.source.domain.SourceProvider;
 import kz.kazdream.archmind.indexing.domain.IndexingJobStatus;
 import kz.kazdream.archmind.indexing.domain.IndexingJobType;
+import kz.kazdream.archmind.indexing.domain.IndexingProgress;
 import kz.kazdream.archmind.indexing.domain.IndexingTrigger;
 import kz.kazdream.archmind.indexing.infrastructure.IndexingProperties;
 import kz.kazdream.archmind.llm.EmbeddingProperties;
@@ -37,15 +37,17 @@ class IndexingJobLifecycleTest {
     private static final Instant NOW = Instant.parse("2026-07-22T05:00:00Z");
 
     @Test
+    void analysisCompletesDirectly() {
+        assertThat(IndexingJobStatus.RUNNING.canTransitionTo(IndexingJobStatus.COMPLETED)).isTrue();
+    }
+
+    @Test
     void reportsSuccessfulFrontierWithoutASeparateLatestJobCheck() {
         IndexingJobRepository jobs = mock(IndexingJobRepository.class);
-        EmbeddingReadinessStore embeddingReadiness = mock(EmbeddingReadinessStore.class);
         CatalogIndexingStatusPort catalog = mock(CatalogIndexingStatusPort.class);
         ArchitectureReconciliationRequestPort reconciliation =
                 mock(ArchitectureReconciliationRequestPort.class);
-        IndexingJob job = embeddingPendingJob();
-        when(jobs.findById(job.id())).thenReturn(Optional.of(job));
-        when(embeddingReadiness.hasUnreadyEmbeddings(job.id())).thenReturn(false);
+        IndexingJob job = runningJob();
         when(catalog.record(new IndexingStatusUpdate(
                         job.id(),
                         job.serviceId(),
@@ -55,7 +57,6 @@ class IndexingJobLifecycleTest {
                 .thenReturn(CatalogFrontierUpdateOutcome.APPLIED_TO_FRONTIER);
         IndexingJobLifecycle lifecycle = new IndexingJobLifecycle(
                 jobs,
-                embeddingReadiness,
                 catalog,
                 reconciliation,
                 new IndexingProperties(
@@ -71,9 +72,10 @@ class IndexingJobLifecycleTest {
                         EmbeddingProperties.APPROVED_MODEL),
                 Clock.fixed(NOW, ZoneOffset.UTC));
 
-        lifecycle.complete(job.id());
+        var progress = new IndexingProgress(8, 4, 1, 2, 1, 3, 2, 2);
+        lifecycle.analysisCompleted(job, progress);
 
-        verify(jobs).markCompleted(job.id(), NOW);
+        verify(jobs).markCompleted(job.id(), progress, NOW);
         verify(catalog).record(new IndexingStatusUpdate(
                 job.id(),
                 job.serviceId(),
@@ -89,18 +91,14 @@ class IndexingJobLifecycleTest {
     @Test
     void doesNotReconcileACompletionIgnoredByTheCatalogStaleGuard() {
         IndexingJobRepository jobs = mock(IndexingJobRepository.class);
-        EmbeddingReadinessStore embeddingReadiness = mock(EmbeddingReadinessStore.class);
         CatalogIndexingStatusPort catalog = mock(CatalogIndexingStatusPort.class);
         ArchitectureReconciliationRequestPort reconciliation =
                 mock(ArchitectureReconciliationRequestPort.class);
-        IndexingJob job = embeddingPendingJob();
-        when(jobs.findById(job.id())).thenReturn(Optional.of(job));
-        when(embeddingReadiness.hasUnreadyEmbeddings(job.id())).thenReturn(false);
+        IndexingJob job = runningJob();
         when(catalog.record(any(IndexingStatusUpdate.class)))
                 .thenReturn(CatalogFrontierUpdateOutcome.IGNORED_AS_STALE);
         IndexingJobLifecycle lifecycle = new IndexingJobLifecycle(
                 jobs,
-                embeddingReadiness,
                 catalog,
                 reconciliation,
                 new IndexingProperties(
@@ -116,9 +114,10 @@ class IndexingJobLifecycleTest {
                         EmbeddingProperties.APPROVED_MODEL),
                 Clock.fixed(NOW, ZoneOffset.UTC));
 
-        lifecycle.complete(job.id());
+        var progress = new IndexingProgress(8, 4, 1, 2, 1, 3, 2, 2);
+        lifecycle.analysisCompleted(job, progress);
 
-        verify(jobs).markCompleted(job.id(), NOW);
+        verify(jobs).markCompleted(job.id(), progress, NOW);
         verify(reconciliation, never()).request(any(), any(), any());
         verify(reconciliation, never()).requestAffectedBy(any(), any());
     }
@@ -179,7 +178,6 @@ class IndexingJobLifecycleTest {
             IndexingJobRepository jobs, CatalogIndexingStatusPort catalog) {
         return new IndexingJobLifecycle(
                 jobs,
-                mock(EmbeddingReadinessStore.class),
                 catalog,
                 mock(ArchitectureReconciliationRequestPort.class),
                 new IndexingProperties(
@@ -197,7 +195,7 @@ class IndexingJobLifecycleTest {
     }
 
     private static IndexingJob queuedJob() {
-        IndexingJob job = embeddingPendingJob();
+        IndexingJob job = runningJob();
         return new IndexingJob(
                 job.id(),
                 job.indexedCommitId(),
@@ -234,7 +232,7 @@ class IndexingJobLifecycleTest {
                 null);
     }
 
-    private static IndexingJob embeddingPendingJob() {
+    private static IndexingJob runningJob() {
         UUID repositoryId = UUID.randomUUID();
         UUID branchId = UUID.randomUUID();
         String commit = "a".repeat(40);
@@ -253,7 +251,7 @@ class IndexingJobLifecycleTest {
                 IndexingJob.idempotencyKey(repositoryId, branchId, commit),
                 IndexingJobType.INCREMENTAL,
                 IndexingTrigger.WEBHOOK,
-                IndexingJobStatus.EMBEDDING_PENDING,
+                IndexingJobStatus.RUNNING,
                 1,
                 1,
                 1,

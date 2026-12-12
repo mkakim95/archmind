@@ -6,7 +6,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.time.Instant;
 import java.util.UUID;
-import kz.kazdream.archmind.indexing.application.port.out.EmbeddingReadinessStore;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingAnalysisContextStore;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingFileStore;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingTechnologySummaryStore;
@@ -27,8 +26,6 @@ class IndexingPersistenceAdapterStructureTest {
                 .containsExactly(IndexingAnalysisContextStore.class);
         assertThat(JdbcIndexingTechnologySummaryStore.class.getInterfaces())
                 .containsExactly(IndexingTechnologySummaryStore.class);
-        assertThat(JdbcEmbeddingReadinessStore.class.getInterfaces())
-                .containsExactly(EmbeddingReadinessStore.class);
         assertThat(Modifier.isPublic(IndexingPersistenceSupport.class.getModifiers()))
                 .isFalse();
     }

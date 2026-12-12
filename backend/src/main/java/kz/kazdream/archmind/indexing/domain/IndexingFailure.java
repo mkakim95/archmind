@@ -39,7 +39,7 @@ public record IndexingFailure(String summary, String detail) {
         }
     }
 
-    /** A failure that carries no exception, such as an embedding batch giving up. */
+    /** A failure that carries no exception. */
     public static IndexingFailure of(String summary) {
         return new IndexingFailure(summary, null);
     }

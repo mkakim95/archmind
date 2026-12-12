@@ -1,6 +1,7 @@
 package kz.kazdream.archmind.indexing.application;
 
 import java.util.Objects;
+import kz.kazdream.archmind.indexing.application.port.out.LegacyIndexRecoveryStore;
 import kz.kazdream.archmind.indexing.domain.IndexingJobRequest;
 import kz.kazdream.archmind.indexing.domain.IndexingJobType;
 import kz.kazdream.archmind.indexing.domain.IndexingTrigger;
@@ -22,11 +23,13 @@ public class IncrementalIndexingScheduler implements SourceChangeEventSink, Manu
 
     private final IndexingJobLifecycle lifecycle;
     private final SourceRepositoryClients clients;
+    private final LegacyIndexRecoveryStore recovery;
 
     public IncrementalIndexingScheduler(
-            IndexingJobLifecycle lifecycle, SourceRepositoryClients clients) {
+            IndexingJobLifecycle lifecycle, SourceRepositoryClients clients, LegacyIndexRecoveryStore recovery) {
         this.lifecycle = lifecycle;
         this.clients = clients;
+        this.recovery = recovery;
     }
 
     @Override
@@ -64,6 +67,10 @@ public class IncrementalIndexingScheduler implements SourceChangeEventSink, Manu
         RepositoryCoordinates repository = new RepositoryCoordinates(
                 service.provider(), service.providerProjectId(), service.repositoryUrl());
         SourceRepositoryClient client = clients.forRepository(repository);
+        // Quarantine clears the published SHA. Observe the retained predecessor before the
+        // remote calls so an operator can safely restart a cancelled or failed recovery.
+        String predecessor = service.lastIndexedCommit() != null ? service.lastIndexedCommit()
+                : recovery.unpublishedPredecessor(service.serviceId()).orElse(null);
         var branch = client.getBranch(repository, service.indexedBranch());
         var commit = client.getCommit(repository, branch.headCommitSha());
         var acceptance = lifecycle.accept(new IndexingJobRequest(
@@ -71,7 +78,7 @@ public class IncrementalIndexingScheduler implements SourceChangeEventSink, Manu
                 service.provider(),
                 service.providerProjectId(),
                 branch.name(),
-                service.lastIndexedCommit(),
+                predecessor,
                 commit.sha(),
                 IndexingJobType.FULL,
                 IndexingTrigger.MANUAL,

@@ -14,6 +14,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Repository
 public class JdbcEmbeddingWorkStore implements EmbeddingWorkStore {
 
+    private static final String LIVE_CLAIM = """
+            FROM active_code_chunk chunk
+            WHERE embedding.id = :embeddingId
+              AND embedding.chunk_id = chunk.id
+              AND embedding.status = 'PENDING'
+              AND embedding.claim_token = :claimToken
+              AND embedding.source_content_hash = chunk.content_hash
+            """;
+
     private final JdbcClient jdbc;
 
     public JdbcEmbeddingWorkStore(JdbcClient jdbc) {
@@ -31,18 +40,15 @@ public class JdbcEmbeddingWorkStore implements EmbeddingWorkStore {
                         WITH candidates AS (
                             SELECT embedding.id
                             FROM chunk_embedding embedding
-                            JOIN code_chunk chunk ON chunk.id = embedding.chunk_id
+                            JOIN active_code_chunk chunk ON chunk.id = embedding.chunk_id
                             JOIN indexed_file file ON file.id = chunk.indexed_file_id
-                            JOIN indexed_commit indexed ON indexed.id = file.indexed_commit_id
-                            JOIN indexing_job job ON job.indexed_commit_id = indexed.id
-                            WHERE embedding.status = 'PENDING'
+                            JOIN service_catalog_entry c ON c.service_id = chunk.service_id AND c.repository_id = file.repository_id
+                            JOIN registered_service s ON s.id = c.service_id
+                            WHERE s.status = 'ACTIVE' AND c.last_indexing_status = 'SUCCEEDED'
+                              AND embedding.source_content_hash = chunk.content_hash
+                              AND embedding.status = 'PENDING' AND embedding.model_identifier = :modelIdentifier
                               AND embedding.available_at <= :claimedAt
                               AND (embedding.claim_at IS NULL OR embedding.claim_at < :staleBefore)
-                              AND embedding.model_identifier = :modelIdentifier
-                              AND chunk.retired_at IS NULL
-                              AND file.retired_at IS NULL
-                              AND file.status = 'INDEXED'
-                              AND job.status = 'EMBEDDING_PENDING'
                             ORDER BY embedding.available_at, embedding.updated_at, embedding.id
                             FOR UPDATE OF embedding SKIP LOCKED
                             LIMIT :limit
@@ -54,22 +60,18 @@ public class JdbcEmbeddingWorkStore implements EmbeddingWorkStore {
                                 updated_at = :claimedAt
                             FROM candidates
                             WHERE embedding.id = candidates.id
-                            RETURNING embedding.id
+                            RETURNING embedding.id, embedding.chunk_id, embedding.model_identifier,
+                                      embedding.attempt_count, embedding.available_at
                         )
-                        SELECT embedding.id AS embedding_id,
-                               job.id AS job_id,
-                               chunk.id AS chunk_id,
+                        SELECT claimed.id AS embedding_id,
+                               claimed.chunk_id,
                                COALESCE(chunk.content, chunk.searchable_text) AS content,
                                chunk.content_hash,
-                               embedding.model_identifier,
-                               embedding.attempt_count
+                               claimed.model_identifier,
+                               claimed.attempt_count
                         FROM claimed
-                        JOIN chunk_embedding embedding ON embedding.id = claimed.id
-                        JOIN code_chunk chunk ON chunk.id = embedding.chunk_id
-                        JOIN indexed_file file ON file.id = chunk.indexed_file_id
-                        JOIN indexed_commit indexed ON indexed.id = file.indexed_commit_id
-                        JOIN indexing_job job ON job.indexed_commit_id = indexed.id
-                        ORDER BY embedding.updated_at, embedding.id
+                        JOIN active_code_chunk chunk ON chunk.id = claimed.chunk_id
+                        ORDER BY claimed.available_at, claimed.id
                         """)
                 .param("claimedAt", databaseTime(claimedAt))
                 .param("staleBefore", databaseTime(staleBefore))
@@ -78,7 +80,6 @@ public class JdbcEmbeddingWorkStore implements EmbeddingWorkStore {
                 .param("limit", limit)
                 .query((rs, row) -> new EmbeddingWork(
                         rs.getObject("embedding_id", UUID.class),
-                        rs.getObject("job_id", UUID.class),
                         rs.getObject("chunk_id", UUID.class),
                         rs.getString("content"),
                         rs.getString("content_hash"),
@@ -103,14 +104,7 @@ public class JdbcEmbeddingWorkStore implements EmbeddingWorkStore {
                             claim_token = NULL,
                             claim_at = NULL,
                             updated_at = :readyAt
-                        FROM code_chunk chunk
-                        WHERE embedding.id = :embeddingId
-                          AND embedding.chunk_id = chunk.id
-                          AND embedding.status = 'PENDING'
-                          AND embedding.claim_token = :claimToken
-                          AND embedding.source_content_hash = chunk.content_hash
-                          AND chunk.retired_at IS NULL
-                        """)
+                        """ + LIVE_CLAIM)
                 .param("vector", PgVectorCodec.toCosineLiteral(vector))
                 .param("readyAt", databaseTime(readyAt))
                 .param("embeddingId", embeddingId)
@@ -122,16 +116,13 @@ public class JdbcEmbeddingWorkStore implements EmbeddingWorkStore {
     public boolean releaseForRetry(
             UUID embeddingId, UUID claimToken, Instant availableAt, String failureCode) {
         return jdbc.sql("""
-                        UPDATE chunk_embedding
+                        UPDATE chunk_embedding embedding
                         SET available_at = :availableAt,
                             last_error = :failureCode,
                             claim_token = NULL,
                             claim_at = NULL,
                             updated_at = CURRENT_TIMESTAMP
-                        WHERE id = :embeddingId
-                          AND status = 'PENDING'
-                          AND claim_token = :claimToken
-                        """)
+                        """ + LIVE_CLAIM)
                 .param("availableAt", databaseTime(availableAt))
                 .param("failureCode", failureCode)
                 .param("embeddingId", embeddingId)
@@ -143,7 +134,7 @@ public class JdbcEmbeddingWorkStore implements EmbeddingWorkStore {
     public boolean markFailed(
             UUID embeddingId, UUID claimToken, String failureCode, Instant failedAt) {
         return jdbc.sql("""
-                        UPDATE chunk_embedding
+                        UPDATE chunk_embedding embedding
                         SET status = 'FAILED',
                             embedding = NULL,
                             failed_at = :failedAt,
@@ -153,45 +144,12 @@ public class JdbcEmbeddingWorkStore implements EmbeddingWorkStore {
                             claim_token = NULL,
                             claim_at = NULL,
                             updated_at = :failedAt
-                        WHERE id = :embeddingId
-                          AND status = 'PENDING'
-                          AND claim_token = :claimToken
-                        """)
+                        """ + LIVE_CLAIM)
                 .param("failedAt", databaseTime(failedAt))
                 .param("failureCode", failureCode)
                 .param("embeddingId", embeddingId)
                 .param("claimToken", claimToken)
                 .update() == 1;
-    }
-
-    @Override
-    public List<UUID> findCompletableJobs(int limit) {
-        return jdbc.sql("""
-                        SELECT job.id
-                        FROM indexing_job job
-                        JOIN indexed_commit indexed ON indexed.id = job.indexed_commit_id
-                        WHERE job.status = 'EMBEDDING_PENDING'
-                          AND NOT EXISTS (
-                              SELECT 1
-                              FROM indexed_file file
-                              JOIN code_chunk chunk
-                                ON chunk.indexed_file_id = file.id
-                               AND chunk.retired_at IS NULL
-                              LEFT JOIN chunk_embedding embedding
-                                ON embedding.chunk_id = chunk.id
-                               AND embedding.model_identifier = :modelIdentifier
-                              WHERE file.repository_id = indexed.repository_id
-                                AND file.retired_at IS NULL
-                                AND file.status = 'INDEXED'
-                                AND (embedding.id IS NULL OR embedding.status <> 'READY')
-                          )
-                        ORDER BY job.created_at, job.id
-                        LIMIT :limit
-                        """)
-                .param("modelIdentifier", EmbeddingProperties.APPROVED_MODEL)
-                .param("limit", limit)
-                .query(UUID.class)
-                .list();
     }
 
     private static java.time.OffsetDateTime databaseTime(Instant value) {

@@ -14,11 +14,8 @@ public interface EmbeddingWorkStore {
 
     boolean markFailed(UUID embeddingId, UUID claimToken, String failureCode, Instant failedAt);
 
-    List<UUID> findCompletableJobs(int limit);
-
     record EmbeddingWork(
             UUID embeddingId,
-            UUID jobId,
             UUID chunkId,
             String content,
             String contentHash,

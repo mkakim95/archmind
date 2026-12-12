@@ -1,10 +1,12 @@
 package kz.kazdream.archmind.indexing.infrastructure.persistence;
 
+import static kz.kazdream.archmind.indexing.domain.IndexingJob.LEGACY_REINDEX_REQUIRED;
 import static kz.kazdream.archmind.indexing.infrastructure.persistence.IndexingPersistenceSupport.databaseTime;
 
 import java.sql.Types;
 import java.time.Instant;
 import java.util.UUID;
+import kz.kazdream.archmind.indexing.application.IndexingCancelledException;
 import kz.kazdream.archmind.indexing.domain.IndexingCancellation;
 import kz.kazdream.archmind.indexing.domain.IndexingFailure;
 import kz.kazdream.archmind.indexing.domain.IndexingJobStatus;
@@ -96,7 +98,7 @@ final class JdbcIndexingJobLifecycleStore {
                             heartbeat_at = NULL,
                             finished_at = :at,
                             last_error = :reason,
-                            failure_detail = NULL,
+                            failure_detail = CASE WHEN last_error = :legacy THEN :legacy END,
                             cancel_requested_at = COALESCE(cancel_requested_at, :at),
                             updated_at = :at
                         WHERE id = :jobId AND status = 'RUNNING'
@@ -109,6 +111,7 @@ final class JdbcIndexingJobLifecycleStore {
                 .param("excluded", progress.excludedFiles())
                 .param("contextTotal", progress.contextTotalFiles())
                 .param("contextRead", progress.contextReadFiles())
+                .param("legacy", LEGACY_REINDEX_REQUIRED)
                 .param("reason", CANCELLATION_REASON)
                 .param("at", databaseTime(transitionedAt))
                 .param("jobId", jobId)
@@ -125,11 +128,12 @@ final class JdbcIndexingJobLifecycleStore {
                             heartbeat_at = NULL,
                             finished_at = :at,
                             last_error = :reason,
-                            failure_detail = NULL,
+                            failure_detail = CASE WHEN last_error = :legacy THEN :legacy END,
                             cancel_requested_at = :at,
                             updated_at = :at
                         WHERE id = :jobId AND status IN ('ACCEPTED', 'RETRYABLE')
                         """)
+                .param("legacy", LEGACY_REINDEX_REQUIRED)
                 .param("reason", CANCELLATION_REASON)
                 .param("at", databaseTime(requestedAt))
                 .param("jobId", jobId)
@@ -160,17 +164,6 @@ final class JdbcIndexingJobLifecycleStore {
      */
     private void retireIndexedCommit(UUID jobId, Instant transitionedAt) {
         updateIndexedCommit(jobId, "RETIRED", transitionedAt, CANCELLATION_REASON, transitionedAt);
-    }
-
-    void markEmbeddingPending(UUID jobId, IndexingProgress progress, Instant transitionedAt) {
-        updateTerminalLike(
-                jobId,
-                progress,
-                IndexingJobStatus.EMBEDDING_PENDING,
-                null,
-                null,
-                transitionedAt);
-        updateIndexedCommit(jobId, "EMBEDDING_PENDING", null, null, transitionedAt);
     }
 
     void markRetryable(
@@ -204,14 +197,19 @@ final class JdbcIndexingJobLifecycleStore {
         updateIndexedCommit(jobId, "FAILED", transitionedAt, failure.summary(), transitionedAt);
     }
 
-    void markCompleted(UUID jobId, Instant transitionedAt) {
+    void markCompleted(UUID jobId, IndexingProgress progress, Instant transitionedAt) {
+        // The final heartbeat persists all eight counters and holds the row lock until commit.
+        if (heartbeat(jobId, progress, transitionedAt)) {
+            throw new IndexingCancelledException("indexing job " + jobId + " was cancelled");
+        }
         frontier.advance(jobId, transitionedAt);
         int updated = jdbc.sql("""
                         UPDATE indexing_job target
-                        SET status = 'COMPLETED', finished_at = :at, updated_at = :at
+                        SET status = 'COMPLETED', finished_at = :at, updated_at = :at,
+                            claim_at = NULL, heartbeat_at = NULL, last_error = NULL, failure_detail = NULL
                         FROM indexed_commit target_commit
                         WHERE target.id = :jobId
-                          AND target.status = 'EMBEDDING_PENDING'
+                          AND target.status = 'RUNNING'
                           AND target_commit.id = target.indexed_commit_id
                           AND NOT EXISTS (
                               SELECT 1
@@ -221,10 +219,8 @@ final class JdbcIndexingJobLifecycleStore {
                               WHERE other.id <> target.id
                                 AND other_commit.repository_id = target_commit.repository_id
                                 AND other_commit.branch_id = target_commit.branch_id
-                                AND (
-                                    ((other.created_at, other.id) < (target.created_at, target.id)
-                                        AND other.status = 'EMBEDDING_PENDING')
-                                )
+                                AND (other.created_at, other.id) < (target.created_at, target.id)
+                                AND other.status = 'RUNNING'
                           )
                         """)
                 .param("at", databaseTime(transitionedAt))
@@ -254,11 +250,16 @@ final class JdbcIndexingJobLifecycleStore {
                             context_read_files = :contextRead,
                             available_at = COALESCE(:availableAt, available_at),
                             finished_at = CASE WHEN :status = 'FAILED' THEN :at ELSE NULL END,
-                            last_error = :failureSummary,
-                            failure_detail = :failureDetail,
+                            -- Only the original quarantine failure is eligible for automatic recovery.
+                            -- Keep the reason on terminal runs for a later explicit manual rebuild.
+                            last_error = CASE WHEN last_error = :legacy AND :status = 'RETRYABLE'
+                                              THEN :legacy ELSE :failureSummary END,
+                            failure_detail = CASE WHEN last_error = :legacy AND :status = 'FAILED'
+                                THEN concat_ws(chr(10), CAST(:legacy AS text), CAST(:failureDetail AS text))
+                                ELSE :failureDetail END,
                             heartbeat_at = :at,
                             updated_at = :at
-                        WHERE id = :jobId AND status IN ('RUNNING', 'EMBEDDING_PENDING')
+                        WHERE id = :jobId AND status = 'RUNNING'
                         """)
                 .param("status", status.name())
                 .param("total", progress.totalFiles())
@@ -270,6 +271,7 @@ final class JdbcIndexingJobLifecycleStore {
                 .param("contextTotal", progress.contextTotalFiles())
                 .param("contextRead", progress.contextReadFiles())
                 .param("availableAt", databaseTime(availableAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("legacy", LEGACY_REINDEX_REQUIRED)
                 .param("failureSummary", failure == null ? null : failure.summary(), Types.VARCHAR)
                 .param("failureDetail", failure == null ? null : failure.detail(), Types.VARCHAR)
                 .param("at", databaseTime(transitionedAt))

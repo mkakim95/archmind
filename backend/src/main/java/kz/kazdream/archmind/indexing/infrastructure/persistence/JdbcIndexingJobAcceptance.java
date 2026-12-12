@@ -1,5 +1,6 @@
 package kz.kazdream.archmind.indexing.infrastructure.persistence;
 
+import static kz.kazdream.archmind.indexing.domain.IndexingJob.LEGACY_REINDEX_REQUIRED;
 import static kz.kazdream.archmind.indexing.infrastructure.persistence.IndexingPersistenceSupport.databaseTime;
 
 import java.sql.Types;
@@ -110,17 +111,37 @@ final class JdbcIndexingJobAcceptance {
 
         String idempotencyKey = IndexingJob.idempotencyKey(
                 identity.repositoryId(), identity.branchId(), request.targetCommitSha());
+        boolean manual = request.type() == IndexingJobType.FULL && request.trigger() == IndexingTrigger.MANUAL;
+        boolean forceRefresh = false;
+        if (manual) {
+            // Older installations could retain both job types with distinct keys at one SHA.
+            // Prefer the existing FULL row, even when the canonical key belongs to INCREMENTAL.
+            idempotencyKey = jdbc.sql("""
+                            SELECT idempotency_key FROM indexing_job
+                            WHERE indexed_commit_id = :id
+                            ORDER BY (job_type = 'FULL') DESC LIMIT 1
+                            """).param("id", indexedCommitId).query(String.class).optional().orElse(idempotencyKey);
+            forceRefresh = jdbc.sql(JdbcLegacyIndexRecoveryStore.UNRECOVERED + """
+                            SELECT EXISTS (
+                                SELECT 1 FROM unrecovered u
+                                JOIN service_catalog_entry c ON c.indexed_branch_id = u.branch_id
+                                WHERE u.branch_id = :branchId AND c.last_indexed_commit IS NULL
+                            )
+                            """).param("legacy", LEGACY_REINDEX_REQUIRED).param("branchId", identity.branchId())
+                    .query(Boolean.class).single();
+        }
+        String reason = forceRefresh ? LEGACY_REINDEX_REQUIRED : null;
         UUID jobId = UUID.randomUUID();
         int inserted = jdbc.sql("""
                         INSERT INTO indexing_job (
                             id, indexed_commit_id, job_type, trigger_type, status,
                             idempotency_key, provider, provider_project_id, repository_url,
-                            branch_name, before_commit_sha, available_at,
+                            branch_name, before_commit_sha, available_at, last_error,
                             created_at, updated_at
                         ) VALUES (
                             :id, :indexedCommitId, :jobType, :triggerType, 'ACCEPTED',
                             :idempotencyKey, :provider, :projectId, :repositoryUrl,
-                            :branchName, :beforeCommitSha, :at, :at, :at
+                            :branchName, :beforeCommitSha, :at, :reason, :at, :at
                         )
                         ON CONFLICT (idempotency_key) DO NOTHING
                         """)
@@ -132,6 +153,7 @@ final class JdbcIndexingJobAcceptance {
                 .param("provider", request.provider().name())
                 .param("projectId", request.projectId())
                 .param("repositoryUrl", identity.repositoryUrl())
+                .param("reason", reason, Types.VARCHAR)
                 .param("branchName", request.branch())
                 .param("beforeCommitSha", request.beforeCommitSha(), Types.VARCHAR)
                 .param("at", databaseTime(acceptedAt))
@@ -144,9 +166,7 @@ final class JdbcIndexingJobAcceptance {
         }
 
         int requeued = 0;
-        if (inserted == 0
-                && request.type() == IndexingJobType.FULL
-                && request.trigger() == IndexingTrigger.MANUAL) {
+        if (inserted == 0 && manual) {
             requeued = jdbc.sql("""
                             UPDATE indexing_job
                             SET job_type = 'FULL',
@@ -167,7 +187,7 @@ final class JdbcIndexingJobAcceptance {
                                 context_read_files = 0,
                                 started_at = NULL,
                                 finished_at = NULL,
-                                last_error = NULL,
+                                last_error = :reason,
                                 failure_detail = NULL,
                                 cancel_requested_at = NULL,
                                 created_at = :at,
@@ -177,10 +197,13 @@ final class JdbcIndexingJobAcceptance {
                                   status IN (
                                       'COMPLETED', 'RETRYABLE', 'FAILED', 'SUPERSEDED', 'CANCELLED'
                                   )
-                                  OR (status = 'ACCEPTED' AND job_type = 'INCREMENTAL')
+                                  OR (status = 'ACCEPTED' AND (job_type = 'INCREMENTAL'
+                                      OR (:forceRefresh AND last_error IS DISTINCT FROM :reason)))
                               )
                             """)
                     .param("at", databaseTime(acceptedAt))
+                    .param("reason", reason, Types.VARCHAR)
+                    .param("forceRefresh", forceRefresh)
                     .param("expectedBranchHeadSha", request.expectedBranchHeadSha(), Types.VARCHAR)
                     .param("idempotencyKey", idempotencyKey)
                     .update();

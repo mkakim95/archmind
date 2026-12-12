@@ -25,7 +25,7 @@ public class JdbcIndexingSourceLifecycle implements IndexingSourceLifecyclePort 
                             FROM indexing_job job
                             JOIN indexed_commit indexed ON indexed.id = job.indexed_commit_id
                             WHERE indexed.branch_id = :branchId
-                              AND job.status IN ('RUNNING', 'EMBEDDING_PENDING')
+                              AND job.status = 'RUNNING'
                         )
                         """)
                 .param("branchId", branchId)

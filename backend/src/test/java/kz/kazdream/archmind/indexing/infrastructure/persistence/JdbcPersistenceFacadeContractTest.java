@@ -100,12 +100,6 @@ class JdbcPersistenceFacadeContractTest {
                 Instant.class);
         assertTransactional(
                 JdbcIndexingJobRepository.class,
-                "markEmbeddingPending",
-                UUID.class,
-                IndexingProgress.class,
-                Instant.class);
-        assertTransactional(
-                JdbcIndexingJobRepository.class,
                 "markRetryable",
                 UUID.class,
                 IndexingProgress.class,
@@ -123,6 +117,7 @@ class JdbcPersistenceFacadeContractTest {
                 JdbcIndexingJobRepository.class,
                 "markCompleted",
                 UUID.class,
+                IndexingProgress.class,
                 Instant.class);
         assertTransactional(
                 JdbcIndexingJobRepository.class,

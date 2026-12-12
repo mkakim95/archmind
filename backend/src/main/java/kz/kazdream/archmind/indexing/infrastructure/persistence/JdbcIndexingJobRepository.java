@@ -64,13 +64,6 @@ public class JdbcIndexingJobRepository implements IndexingJobRepository {
 
     @Override
     @Transactional
-    public void markEmbeddingPending(
-            UUID jobId, IndexingProgress progress, Instant transitionedAt) {
-        lifecycle.markEmbeddingPending(jobId, progress, transitionedAt);
-    }
-
-    @Override
-    @Transactional
     public void markRetryable(
             UUID jobId,
             IndexingProgress progress,
@@ -92,8 +85,8 @@ public class JdbcIndexingJobRepository implements IndexingJobRepository {
 
     @Override
     @Transactional
-    public void markCompleted(UUID jobId, Instant transitionedAt) {
-        lifecycle.markCompleted(jobId, transitionedAt);
+    public void markCompleted(UUID jobId, IndexingProgress progress, Instant transitionedAt) {
+        lifecycle.markCompleted(jobId, progress, transitionedAt);
     }
 
     @Override

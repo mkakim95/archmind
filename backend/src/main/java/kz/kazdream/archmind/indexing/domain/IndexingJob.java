@@ -71,6 +71,12 @@ public record IndexingJob(
         }
     }
 
+    public static final String LEGACY_REINDEX_REQUIRED = "LEGACY_REINDEX_REQUIRED";
+
+    public boolean requiresFullRefresh() {
+        return type == IndexingJobType.FULL && LEGACY_REINDEX_REQUIRED.equals(failureSummary);
+    }
+
     /** Provider-qualified identity of the repository this job reads from. */
     public RepositoryCoordinates repository() {
         return new RepositoryCoordinates(provider, projectId, repositoryUrl);

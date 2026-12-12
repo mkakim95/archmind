@@ -6,8 +6,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import kz.kazdream.archmind.indexing.application.port.in.EmbeddingJobHandlerPort;
-import kz.kazdream.archmind.indexing.application.port.out.EmbeddingReadinessStore;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingJobRepository;
 import kz.kazdream.archmind.indexing.domain.IndexingCancellation;
 import kz.kazdream.archmind.indexing.domain.IndexingFailure;
@@ -27,12 +25,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class IndexingJobLifecycle implements EmbeddingJobHandlerPort {
+public class IndexingJobLifecycle {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(IndexingJobLifecycle.class);
 
     private final IndexingJobRepository jobs;
-    private final EmbeddingReadinessStore embeddingReadiness;
     private final CatalogIndexingStatusPort catalogStatus;
     private final ArchitectureReconciliationRequestPort reconciliationRequests;
     private final IndexingProperties properties;
@@ -41,13 +38,11 @@ public class IndexingJobLifecycle implements EmbeddingJobHandlerPort {
     @Autowired
     public IndexingJobLifecycle(
             IndexingJobRepository jobs,
-            EmbeddingReadinessStore embeddingReadiness,
             CatalogIndexingStatusPort catalogStatus,
             ArchitectureReconciliationRequestPort reconciliationRequests,
             IndexingProperties properties) {
         this(
                 jobs,
-                embeddingReadiness,
                 catalogStatus,
                 reconciliationRequests,
                 properties,
@@ -56,28 +51,11 @@ public class IndexingJobLifecycle implements EmbeddingJobHandlerPort {
 
     IndexingJobLifecycle(
             IndexingJobRepository jobs,
-            EmbeddingReadinessStore embeddingReadiness,
-            CatalogIndexingStatusPort catalogStatus,
-            IndexingProperties properties,
-            Clock clock) {
-        this(
-                jobs,
-                embeddingReadiness,
-                catalogStatus,
-                ArchitectureReconciliationRequestPort.noop(),
-                properties,
-                clock);
-    }
-
-    IndexingJobLifecycle(
-            IndexingJobRepository jobs,
-            EmbeddingReadinessStore embeddingReadiness,
             CatalogIndexingStatusPort catalogStatus,
             ArchitectureReconciliationRequestPort reconciliationRequests,
             IndexingProperties properties,
             Clock clock) {
         this.jobs = jobs;
-        this.embeddingReadiness = embeddingReadiness;
         this.catalogStatus = catalogStatus;
         this.reconciliationRequests = reconciliationRequests;
         this.properties = properties;
@@ -99,12 +77,6 @@ public class IndexingJobLifecycle implements EmbeddingJobHandlerPort {
         Optional<IndexingJob> claimed = jobs.claimNext(now, now.minus(properties.leaseDuration()));
         claimed.ifPresent(job -> record(job, IndexingStatus.RUNNING));
         return claimed;
-    }
-
-    @Transactional
-    public void embeddingPending(IndexingJob job, IndexingProgress progress) {
-        jobs.markEmbeddingPending(job.id(), progress, clock.instant());
-        record(job, IndexingStatus.EMBEDDING_PENDING);
     }
 
     @Transactional
@@ -158,16 +130,10 @@ public class IndexingJobLifecycle implements EmbeddingJobHandlerPort {
         return outcome;
     }
 
-    @Override
     @Transactional
-    public void complete(UUID jobId) {
-        IndexingJob job = jobs.findById(jobId)
-                .orElseThrow(() -> new IllegalArgumentException("indexing job not found: " + jobId));
-        if (embeddingReadiness.hasUnreadyEmbeddings(jobId)) {
-            throw new IllegalStateException("indexing job still has non-ready embeddings");
-        }
+    public void analysisCompleted(IndexingJob job, IndexingProgress progress) {
         Instant completedAt = clock.instant();
-        jobs.markCompleted(jobId, completedAt);
+        jobs.markCompleted(job.id(), progress, completedAt);
         CatalogFrontierUpdateOutcome catalogOutcome = record(job, IndexingStatus.SUCCEEDED);
         if (catalogOutcome == CatalogFrontierUpdateOutcome.APPLIED_TO_FRONTIER) {
             reconciliationRequests.request(
@@ -185,29 +151,8 @@ public class IndexingJobLifecycle implements EmbeddingJobHandlerPort {
         LOGGER.info(
                 "Indexing job completed service={} job={} branch={} commit={} total={} processed={} skipped={} deleted={} failed={} attempts={} durationMs={}",
                 job.serviceId(), job.id(), job.branch(), job.targetCommitSha(),
-                job.totalFiles(), job.processedFiles(), job.skippedFiles(),
-                job.deletedFiles(), job.failedFiles(), job.attemptCount(), durationMillis);
-    }
-
-    @Override
-    @Transactional
-    public void fail(UUID jobId, String failureSummary) {
-        IndexingJob job = jobs.findById(jobId)
-                .orElseThrow(() -> new IllegalArgumentException("indexing job not found: " + jobId));
-        if (job.status() == kz.kazdream.archmind.indexing.domain.IndexingJobStatus.FAILED) {
-            return;
-        }
-        if (job.status() != kz.kazdream.archmind.indexing.domain.IndexingJobStatus.EMBEDDING_PENDING) {
-            throw new IllegalStateException("indexing job is not awaiting embeddings: " + jobId);
-        }
-        IndexingProgress progress = new IndexingProgress(
-                job.totalFiles(),
-                job.processedFiles(),
-                job.skippedFiles(),
-                job.deletedFiles(),
-                job.failedFiles());
-        jobs.markFailed(jobId, progress, IndexingFailure.of(failureSummary), clock.instant());
-        record(job, IndexingStatus.FAILED);
+                progress.totalFiles(), progress.processedFiles(), progress.skippedFiles(),
+                progress.deletedFiles(), progress.failedFiles(), job.attemptCount(), durationMillis);
     }
 
     public Optional<IndexingJob> find(UUID jobId) {

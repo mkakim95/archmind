@@ -188,7 +188,7 @@ class SingleIndexingWorkerTest {
         completion.verify(technologySummaries).recordTechnologySummary(job, NOW);
         completion.verify(files).removeUnsupportedFacts(job.serviceId());
         ArgumentCaptor<IndexingProgress> progress = ArgumentCaptor.forClass(IndexingProgress.class);
-        completion.verify(lifecycle).embeddingPending(eq(job), progress.capture());
+        completion.verify(lifecycle).analysisCompleted(eq(job), progress.capture());
         assertThat(progress.getValue())
                 .isEqualTo(new IndexingProgress(4, 2, 1, 1, 0));
         verify(snapshots, never()).load(any(), anyString());
@@ -290,7 +290,7 @@ class SingleIndexingWorkerTest {
         worker.runOne();
 
         verify(snapshots, never()).load(any(), anyString());
-        verify(lifecycle).embeddingPending(eq(job), argThat(progress -> progress.processedFiles() == 1));
+        verify(lifecycle).analysisCompleted(eq(job), argThat(progress -> progress.processedFiles() == 1));
     }
 
     private static IndexingJob withCommit(IndexingJob base, String before, String after) {
@@ -331,6 +331,24 @@ class SingleIndexingWorkerTest {
     }
 
     @Test
+    void legacyRecoveryReanalyzesEvenAnUnchangedFile() {
+        IndexingJob job = job(IndexingJobType.FULL, UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), null, AFTER, "LEGACY_REINDEX_REQUIRED");
+        stubFullIndexOf(job, Map.of("src/Same.java", "class Same {}"));
+        when(files.findCurrent(job.repositoryId(), "src/Same.java"))
+                .thenReturn(Optional.of(new IndexingFileStore.CurrentFile(
+                        UUID.randomUUID(), AnalyzerPipeline.sha256("class Same {}"),
+                        "pipeline@1;technology=unsupported")));
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
+        when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
+
+        worker.runOne();
+
+        verify(analyzers).analyze(any(), any());
+        verify(lifecycle).analysisCompleted(job, new IndexingProgress(1, 1, 0, 0, 0, 0, 1, 1));
+    }
+
+    @Test
     void fullReindexUsesThePinnedSnapshotAndReconcilesDrift() {
         IndexingJob job = job(IndexingJobType.FULL);
         when(lifecycle.claimNext()).thenReturn(Optional.of(job));
@@ -354,7 +372,7 @@ class SingleIndexingWorkerTest {
         verify(analyzers, org.mockito.Mockito.times(1)).analyze(any(), any());
         verify(files).deletePath(job.serviceId(), job.repositoryId(), "src/Drift.java", NOW);
         ArgumentCaptor<IndexingProgress> progress = ArgumentCaptor.forClass(IndexingProgress.class);
-        verify(lifecycle).embeddingPending(eq(job), progress.capture());
+        verify(lifecycle).analysisCompleted(eq(job), progress.capture());
         assertThat(progress.getValue()).isEqualTo(new IndexingProgress(3, 1, 1, 1, 0));
     }
 
@@ -378,7 +396,7 @@ class SingleIndexingWorkerTest {
         // repository has no context files, so the context pass announces nothing either.
         verify(jobs, org.mockito.Mockito.times(1))
                 .heartbeat(job.id(), IndexingProgress.started(3), NOW);
-        verify(lifecycle).embeddingPending(job, new IndexingProgress(3, 3, 0, 0, 0));
+        verify(lifecycle).analysisCompleted(job, new IndexingProgress(3, 3, 0, 0, 0));
     }
 
     @Test
@@ -473,7 +491,7 @@ class SingleIndexingWorkerTest {
 
         assertThat(worker.runOne()).isTrue();
 
-        verify(lifecycle).embeddingPending(job, new IndexingProgress(2, 2, 0, 0, 0));
+        verify(lifecycle).analysisCompleted(job, new IndexingProgress(2, 2, 0, 0, 0));
     }
 
     private void stubFullIndexOf(IndexingJob job, Map<String, String> snapshotFiles) {
@@ -501,7 +519,7 @@ class SingleIndexingWorkerTest {
         // The cancellation is read from the heartbeat that publishes the discovered file count,
         // so the run ends before it analyzes anything.
         verify(lifecycle).cancelled(job, IndexingProgress.started(3));
-        verify(lifecycle, never()).embeddingPending(any(), any());
+        verify(lifecycle, never()).analysisCompleted(any(), any());
         verify(lifecycle, never()).failed(any(), any(), any());
         verify(analyzers, never()).analyze(any(), any());
     }
@@ -538,7 +556,7 @@ class SingleIndexingWorkerTest {
         verify(lifecycle).cancelled(eq(job), cancelled.capture());
         assertThat(cancelled.getValue().failedFiles()).isZero();
         verify(lifecycle, never()).failed(any(), any(), any());
-        verify(lifecycle, never()).embeddingPending(any(), any());
+        verify(lifecycle, never()).analysisCompleted(any(), any());
     }
 
     @Test
@@ -574,7 +592,7 @@ class SingleIndexingWorkerTest {
         verify(files).deletePath(job.serviceId(), job.repositoryId(), "web/package-lock.json", NOW);
         // Four of the five paths never reach the index, and the job says so: without that count
         // an index this much smaller than its repository has nothing to explain it.
-        verify(lifecycle).embeddingPending(job, new IndexingProgress(2, 1, 0, 1, 0, 4, 0, 0));
+        verify(lifecycle).analysisCompleted(job, new IndexingProgress(2, 1, 0, 1, 0, 4, 0, 0));
     }
 
     @Test
@@ -600,7 +618,7 @@ class SingleIndexingWorkerTest {
         // it would have produced do not.
         verify(analyzers, times(1)).analyze(any(), any());
         verify(files).deletePath(job.serviceId(), job.repositoryId(), "src/Generated.java", NOW);
-        verify(lifecycle).embeddingPending(job, new IndexingProgress(2, 1, 0, 1, 0, 1, 0, 0));
+        verify(lifecycle).analysisCompleted(job, new IndexingProgress(2, 1, 0, 1, 0, 1, 0, 0));
     }
 
     @Test
@@ -630,7 +648,7 @@ class SingleIndexingWorkerTest {
 
         // One file an analyzer cannot make sense of loses that file, not the repository, and the
         // failure counter now reports what the progress model always allowed for.
-        verify(lifecycle).embeddingPending(job, new IndexingProgress(3, 2, 0, 0, 1));
+        verify(lifecycle).analysisCompleted(job, new IndexingProgress(3, 2, 0, 0, 1));
         verify(lifecycle, never()).failed(any(), any(), any());
         verify(lifecycle, never()).retryable(any(), any(), any(), any());
     }
@@ -726,7 +744,7 @@ class SingleIndexingWorkerTest {
                 any(), argThat(file -> file.path().equals("web/package-lock.json")), any(), any(),
                 anyString(), any(), any(FileTechnologyDetection.class), anyString(), any());
         verify(files).deletePath(job.serviceId(), job.repositoryId(), "web/package-lock.json", NOW);
-        verify(lifecycle).embeddingPending(job, new IndexingProgress(2, 1, 0, 1, 0, 1, 0, 0));
+        verify(lifecycle).analysisCompleted(job, new IndexingProgress(2, 1, 0, 1, 0, 1, 0, 0));
     }
 
     @Test
@@ -906,6 +924,11 @@ class SingleIndexingWorkerTest {
 
     private static IndexingJob job(IndexingJobType type, UUID serviceId, UUID repositoryId,
                                    UUID branchId, String before, String after) {
+        return job(type, serviceId, repositoryId, branchId, before, after, null);
+    }
+
+    private static IndexingJob job(IndexingJobType type, UUID serviceId, UUID repositoryId,
+                                   UUID branchId, String before, String after, String failure) {
         return new IndexingJob(
                 UUID.randomUUID(),
                 UUID.randomUUID(),
@@ -938,7 +961,7 @@ class SingleIndexingWorkerTest {
                 NOW.minusSeconds(5),
                 NOW.minusSeconds(10),
                 null,
-                null,
+                failure,
                 null);
     }
 }

@@ -68,7 +68,7 @@ final class JdbcIndexingBranchFrontier {
                         FROM indexing_job job
                         JOIN indexed_commit indexed ON indexed.id = job.indexed_commit_id
                         WHERE job.id = :jobId
-                          AND job.status = 'EMBEDDING_PENDING'
+                          AND job.status = 'RUNNING'
                         FOR UPDATE OF job
                         """)
                 .param("jobId", jobId)

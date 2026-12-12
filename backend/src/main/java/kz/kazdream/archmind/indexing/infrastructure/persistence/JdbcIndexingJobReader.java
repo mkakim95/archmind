@@ -95,7 +95,7 @@ final class JdbcIndexingJobReader {
         }
         return jdbc.sql(SELECT_JOB
                         + """
-                         WHERE j.status IN ('ACCEPTED', 'RUNNING', 'EMBEDDING_PENDING', 'RETRYABLE')
+                         WHERE j.status IN ('ACCEPTED', 'RUNNING', 'RETRYABLE')
                          ORDER BY j.created_at DESC, j.id DESC
                          LIMIT :limit
                         """)

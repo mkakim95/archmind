@@ -81,7 +81,6 @@ final class JdbcIndexingCatalogReconciler {
                             END,
                             last_indexing_status = CASE latest.status
                                 WHEN 'RUNNING' THEN 'RUNNING'
-                                WHEN 'EMBEDDING_PENDING' THEN 'EMBEDDING_PENDING'
                                 WHEN 'COMPLETED' THEN 'SUCCEEDED'
                                 WHEN 'FAILED' THEN 'FAILED'
                                 ELSE 'PENDING'

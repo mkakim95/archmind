@@ -86,7 +86,8 @@ final class JdbcIndexingJobSupersession {
                               AND older.id <> :fullJobId
                               AND older.status IN ('ACCEPTED', 'RETRYABLE')
                               AND (older.created_at, older.id) < (:fullCreatedAt, :fullJobId)
-                              AND older_commit.commit_sha NOT IN (SELECT commit_sha FROM descendants)
+                              AND (older.indexed_commit_id = :fullCommitId
+                                  OR older_commit.commit_sha NOT IN (SELECT commit_sha FROM descendants))
                             RETURNING older.indexed_commit_id
                         )
                         UPDATE indexed_commit indexed
@@ -95,8 +96,10 @@ final class JdbcIndexingJobSupersession {
                             last_error = 'SUPERSEDED_BY_FULL_REINDEX',
                             updated_at = :at
                         WHERE indexed.id IN (SELECT indexed_commit_id FROM superseded)
+                          AND indexed.id <> :fullCommitId
                         """)
                 .param("at", databaseTime(supersededAt))
+                .param("fullCommitId", fullJob.indexedCommitId())
                 .param("branchId", fullJob.branchId())
                 .param("fullJobId", fullJob.id())
                 .param("fullTargetCommitSha", fullJob.targetCommitSha())

@@ -28,8 +28,6 @@ public interface IndexingJobRepository {
      */
     boolean heartbeat(UUID jobId, IndexingProgress progress, Instant heartbeatAt);
 
-    void markEmbeddingPending(UUID jobId, IndexingProgress progress, Instant transitionedAt);
-
     void markRetryable(
             UUID jobId,
             IndexingProgress progress,
@@ -40,7 +38,7 @@ public interface IndexingJobRepository {
     void markFailed(
             UUID jobId, IndexingProgress progress, IndexingFailure failure, Instant transitionedAt);
 
-    void markCompleted(UUID jobId, Instant transitionedAt);
+    void markCompleted(UUID jobId, IndexingProgress progress, Instant transitionedAt);
 
     void markCancelled(UUID jobId, IndexingProgress progress, Instant transitionedAt);
 

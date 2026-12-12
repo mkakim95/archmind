@@ -1,5 +1,6 @@
 package kz.kazdream.archmind.indexing.infrastructure.persistence;
 
+import static kz.kazdream.archmind.indexing.domain.IndexingJob.LEGACY_REINDEX_REQUIRED;
 import static kz.kazdream.archmind.indexing.infrastructure.persistence.IndexingPersistenceSupport.databaseTime;
 
 import java.time.Instant;
@@ -26,7 +27,7 @@ final class JdbcIndexingJobLeasing {
 
     Optional<IndexingJob> claimNext(Instant claimedAt, Instant staleBefore) {
         supersession.supersedeStaleFullJobs(claimedAt, null);
-        Optional<UUID> candidate = jdbc.sql("""
+        Optional<UUID> candidate = jdbc.sql(JdbcLegacyIndexRecoveryStore.UNRECOVERED + """
                         SELECT job.id
                         FROM indexing_job job
                         JOIN indexed_commit indexed ON indexed.id = job.indexed_commit_id
@@ -38,6 +39,11 @@ final class JdbcIndexingJobLeasing {
                         JOIN registered_service service ON service.id = indexed.service_id
                         WHERE repo_branch.status = 'ACTIVE'
                           AND service.status = 'ACTIVE'
+                          AND (catalog.last_indexed_commit IS NOT NULL
+                              OR job.last_error = :legacy
+                              OR NOT EXISTS (
+                                  SELECT 1 FROM unrecovered u WHERE u.branch_id = indexed.branch_id
+                              ))
                           AND (
                               (job.status IN ('ACCEPTED', 'RETRYABLE')
                                   AND job.available_at <= :claimedAt)
@@ -66,7 +72,7 @@ final class JdbcIndexingJobLeasing {
                                 ON active_commit.id = active.indexed_commit_id
                               WHERE active.id <> job.id
                                 AND active_commit.branch_id = indexed.branch_id
-                                AND active.status IN ('RUNNING', 'EMBEDDING_PENDING')
+                                AND active.status = 'RUNNING'
                           )
                         ORDER BY CASE WHEN job.status = 'RUNNING' THEN 0 ELSE 1 END,
                                  CASE WHEN job.job_type = 'FULL' THEN 0 ELSE 1 END,
@@ -75,6 +81,7 @@ final class JdbcIndexingJobLeasing {
                         LIMIT 1
                         """)
                 .param("claimedAt", databaseTime(claimedAt))
+                .param("legacy", LEGACY_REINDEX_REQUIRED)
                 .param("staleBefore", databaseTime(staleBefore))
                 .query(UUID.class)
                 .optional();
@@ -102,12 +109,13 @@ final class JdbcIndexingJobLeasing {
                             excluded_files = 0,
                             context_total_files = 0,
                             context_read_files = 0,
-                            last_error = NULL,
+                            last_error = CASE WHEN last_error = :legacy THEN :legacy END,
                             failure_detail = NULL,
                             updated_at = :claimedAt
                         WHERE id = :jobId
                         """)
                 .param("claimedAt", databaseTime(claimedAt))
+                .param("legacy", LEGACY_REINDEX_REQUIRED)
                 .param("jobId", jobId)
                 .update();
         jdbc.sql("""
