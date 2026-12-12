@@ -13,14 +13,16 @@ import org.springframework.stereotype.Component;
 @Component
 public final class SpringEnvironmentResolver implements EnvironmentAnalyzer {
     private static final Pattern FILE = Pattern.compile(
-            "(?:^|.*/)(?:application|bootstrap)(?:-([a-zA-Z0-9_.-]+))?\\.(?:ya?ml|properties)");
+            "(?:application|bootstrap)(?:-([a-zA-Z0-9_.-]+))?\\.(?:ya?ml|properties)");
     private final SpringConfigurationFileAnalyzer spring = new SpringConfigurationFileAnalyzer();
 
-    public String version() { return "spring-environment-1/" + spring.version(); }
+    public String version() { return "spring-environment-2/" + spring.version(); }
 
     private int priority(Binding binding, String path) {
-        var matcher = FILE.matcher(path);
-        if (!matcher.matches() || path.contains("/test/") || path.startsWith("test/")) return -1;
+        String root = binding.selectors().getOrDefault("applicationRoot", "src/main/resources") + "/";
+        if (!"spring".equals(binding.selectors().get("application")) || !path.startsWith(root)) return -1;
+        var matcher = FILE.matcher(path.substring(root.length()));
+        if (!matcher.matches()) return -1;
         if (matcher.group(1) == null) return 0;
         int index = Arrays.asList(binding.selectors().getOrDefault("profiles", "").split(",")).indexOf(matcher.group(1));
         return index < 0 ? -1 : index + 1;
@@ -45,7 +47,11 @@ public final class SpringEnvironmentResolver implements EnvironmentAnalyzer {
             int level = priority(binding, file.path());
             if (level < 0) continue;
             var local = spring.contextCollector();
-            local.add(file);
+            try {
+                local.add(file);
+            } catch (IllegalArgumentException malformed) {
+                return new Result(List.of(), List.of("INVALID_CONFIGURATION"));
+            }
             for (var d : local.build().contributions(file.path())) {
                 if (!d.namespace().equals(SpringConfigurationFileAnalyzer.PROPERTY)) continue;
                 if (d.key().startsWith("spring.config.") || d.key().startsWith("spring.profiles."))
@@ -55,6 +61,25 @@ public final class SpringEnvironmentResolver implements EnvironmentAnalyzer {
                     chosen.put(d.key(), new ArrayList<>());
                 }
                 if (level == levels.get(d.key())) chosen.get(d.key()).add(d);
+            }
+        }
+        // Resolve single-level application references after explicit environment overrides.
+        // A nested or cyclic reference must block its default instead of guessing a value.
+        Set<String> external = new HashSet<>();
+        declarations.forEach(d -> external.add(d.key()));
+        Set<String> references = new HashSet<>();
+        var placeholder = Pattern.compile("\\$\\{([a-zA-Z_][a-zA-Z0-9_.-]*)[:}]");
+        chosen.values().forEach(values -> values.forEach(d -> {
+            if (d.value() == null) return;
+            var matcher = placeholder.matcher(d.value());
+            while (matcher.find()) references.add(SpringConfigurationFileAnalyzer.canonicalKey(matcher.group(1)));
+        }));
+        for (String key : references) {
+            if (external.contains(key)) continue;
+            for (var d : chosen.getOrDefault(key, List.of())) {
+                String literal = d.value() != null && d.value().contains("${") ? null : d.value();
+                declarations.add(new AnalysisContribution(SpringConfigurationFileAnalyzer.ENVIRONMENT,
+                        key, literal, d.origin()));
             }
         }
         chosen.values().forEach(declarations::addAll);
@@ -67,7 +92,7 @@ public final class SpringEnvironmentResolver implements EnvironmentAnalyzer {
             var override = context.input(SpringConfigurationFileAnalyzer.ENVIRONMENT, key);
             String value = context.configurationProperties().get(key);
             var origins = new ArrayList<>(property.origins());
-            if (override.state() != AnalysisInput.State.MISSING) {
+            if (external.contains(key)) {
                 value = override.state() == AnalysisInput.State.RESOLVED ? declarations.stream()
                         .filter(d -> d.id().equals(override.id())).findFirst().orElseThrow().value() : null;
                 origins.addAll(override.origins());

@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 public record DeploymentSelectors(List<String> roots, List<String> values, List<String> profiles,
                                   String cluster, String namespace, String workload, String container, String service) {
     private static final Set<String> KEYS = Set.of("roots", "values", "profiles", "cluster", "namespace",
-            "workload", "container", "service");
+            "workload", "container", "service", "application", "applicationRoot");
 
     @Component
     public static class Validator implements SelectorValidator {
@@ -30,6 +30,9 @@ public record DeploymentSelectors(List<String> roots, List<String> values, List<
                 || (binding.capability().equals("kubernetes") && s.containsKey("values"))) {
             throw new IllegalArgumentException("Unexpected deployment selectors");
         }
+        if (s.containsKey("application")) name(s.get("application"));
+        if (s.containsKey("applicationRoot") && !safePath(s.get("applicationRoot")))
+            throw new IllegalArgumentException("Invalid application configuration root");
         var result = new DeploymentSelectors(list(s.get("roots")), list(s.get("values")), list(s.get("profiles")),
                 name(s.get("cluster")), name(s.get("namespace")), name(s.get("workload")), name(s.get("container")),
                 s.containsKey("service") ? name(s.get("service")) : null);

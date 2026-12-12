@@ -33,9 +33,9 @@ class HelmProjectionIT extends ProjectionFixture {
         refresh = new EnvironmentRefresh(bindings, new BindingResolver(bindings), store,
                 (coordinates, sha) -> {
                     var files = coordinates.projectId() == 1
-                            ? Map.of("application.properties", "resource.url=https://default",
-                                     "application-stage.properties", "resource.url=${RESOURCE_BASE_URL}",
-                                     "application-prod.properties", "resource.url=${RESOURCE_BASE_URL}")
+                            ? Map.of("src/main/resources/application.properties", "resource.url=https://default",
+                                     "src/main/resources/application-stage.properties", "resource.url=${RESOURCE_BASE_URL}",
+                                     "src/main/resources/application-prod.properties", "resource.url=${RESOURCE_BASE_URL}")
                             : Map.of("chart/Chart.yaml", "name: chart", "chart/values.yaml", "base: https://default",
                                      "chart/stage.yaml", "base: https://" + (sha.startsWith("c") ? "new" : "old"),
                                      "chart/prod.yaml", "base: https://unchanged",
@@ -64,7 +64,7 @@ class HelmProjectionIT extends ProjectionFixture {
         assertThat(destination("stage")).isEqualTo("https://new");
         assertThat(destination("prod")).isEqualTo("https://unchanged");
         assertThat(refresh.current("stage").orElseThrow().edges().getFirst().origins())
-                .extracting(o -> o.path()).containsExactlyInAnyOrder("application-stage.properties",
+                .extracting(o -> o.path()).containsExactlyInAnyOrder("src/main/resources/application-stage.properties",
                         "chart/templates/app.yaml", "chart/templates/app.yaml", "chart/stage.yaml");
     }
 

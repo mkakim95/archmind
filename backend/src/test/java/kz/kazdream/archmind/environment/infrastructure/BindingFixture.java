@@ -19,7 +19,7 @@ abstract class BindingFixture extends IndexDatabase {
         return new Binding(UUID.randomUUID(), environment, service,
                 jdbc.sql("SELECT repository_id FROM service_catalog_entry WHERE service_id = ?")
                         .param(service).query(UUID.class).single(), deployment, repo, "kubernetes",
-                Map.of("roots", "deploy/app.yaml", "cluster", "west", "namespace", environment,
+                Map.of("application", "spring", "roots", "deploy/app.yaml", "cluster", "west", "namespace", environment,
                         "workload", "resource", "container", "main"));
     }
 
