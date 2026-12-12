@@ -12,19 +12,19 @@ const source = {
   targetGroupId: 'group', inheritedAccess: 3,
 }
 const entry = {
-  fullName: 'team/source', projectId: 1, defaultBranch: 'main', decision: 'NEW', reasons: ['NEW'],
+  fullName: 'team/source', projectId: '1', defaultBranch: 'main', decision: 'NEW', reasons: ['NEW'],
   repositoryUrl: 'https://example.org/team/source', archived: false, fork: false, empty: false,
 }
 const preview = {
   id: 'scan', subscriptionId: 'sub', state: 'COMPLETE', importable: true,
   createdAt: '2026-01-01T12:00:00Z', finishedAt: '2026-01-01T12:01:00Z', total: 51,
-  items: [entry, { ...entry, fullName: 'team/archive', projectId: 2,
+  items: [entry, { ...entry, fullName: 'team/archive', projectId: '2',
     archived: true, decision: 'ARCHIVED', reasons: ['ARCHIVED'] }],
 }
 const page = 'api/discovery/scans/scan?offset=0&limit=50'
 const submit = 'api/discovery/scans/scan/imports'
 const receipt = { id: 'import', scanId: 'scan' }
-const failed = { projectId: 1, name: 'source', state: 'FAILED', errorCode: 'SOURCE_ACCESS_DENIED' }
+const failed = { projectId: '1', name: 'source', state: 'FAILED', errorCode: 'SOURCE_ACCESS_DENIED' }
 const routes = new Map<string, unknown>()
 const fetchMock = vi.fn(async (url: string, _init: RequestInit) => {
   if (!routes.has(url)) throw new Error(url)
@@ -59,7 +59,7 @@ const importButton = '[data-test="import-selected"]'
 describe('DiscoveryView', () => {
   it('requires explicit choices across pages, rejects archived projects and resolves name conflicts', async () => {
     routes.set(page.replace('offset=0', 'offset=50'), { ...preview, items: [
-      { ...entry, projectId: 51, fullName: 'team/consumer', decision: 'NAME_CONFLICT', reasons: ['NAME_CONFLICT'] },
+      { ...entry, projectId: '51', fullName: 'team/consumer', decision: 'NAME_CONFLICT', reasons: ['NAME_CONFLICT'] },
     ] })
     const wrapper = await render()
     expect(wrapper.get('[data-test="import-selected"]').attributes('disabled')).toBeDefined()
@@ -92,6 +92,28 @@ describe('DiscoveryView', () => {
       selectedNames: { 1: '', 51: 'consumer-service' }, idempotencyKey: expect.any(String),
     })
     expect(wrapper.text()).toContain('SOURCE_ACCESS_DENIED')
+  })
+
+  it('keeps adjacent project IDs beyond the safe integer range distinct through approval and receipt', async () => {
+    const ids = ['9007199254740992', '9007199254740993']
+    routes.set(page, { ...preview, items: ids.map(projectId => ({ ...entry, projectId, fullName: 'team/' + projectId })) })
+    routes.set(submit, receipt)
+    routes.set('api/discovery/imports/import', { ...receipt, items: ids.map(projectId => ({ ...failed, projectId })) })
+    const wrapper = await render()
+    const choices = wrapper.findAll(checkbox)
+    await choices[0]!.setValue(true)
+    expect(wrapper.findAll('input:checked')).toHaveLength(1)
+    await choices[1]!.setValue(true)
+    const names = wrapper.findAll('[data-test=override]')
+    await names[0]!.setValue('source')
+    await names[1]!.setValue('consumer')
+    await wrapper.get(importButton).trigger('click')
+    await flushPromises()
+    const write = fetchMock.mock.calls.find(([url]) => url === submit)
+    expect(JSON.parse(String(write?.[1].body)).selectedNames).toEqual({
+      '9007199254740992': 'source', '9007199254740993': 'consumer',
+    })
+    for (const id of ids) expect(wrapper.text()).toContain('#' + id)
   })
 
   it.each(['FAILED', 'COMPLETE'])('blocks a non-importable %s preview', async state => {

@@ -1,5 +1,6 @@
 package kz.kazdream.archmind.servicecatalog.application;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -21,7 +22,8 @@ public class DiscoveryService {
     public record Subscription(UUID id, String provider, String namespace, UUID targetGroupId, int inheritedAccess,
             int intervalHours, boolean enabled, Instant nextDueAt, UUID latestScanId, String latestState,
             UUID lastCompleteScanId, String failureCode) {}
-    public record Item(long projectId, String fullName, String repositoryUrl, String defaultBranch,
+    public record Item(@JsonFormat(shape = JsonFormat.Shape.STRING) long projectId,
+            String fullName, String repositoryUrl, String defaultBranch,
             boolean archived, boolean empty, boolean fork, String decision, List<String> reasons) {}
     public record Preview(UUID id, UUID subscriptionId, String state, String failureCode, boolean importable,
             long total, Instant createdAt, Instant finishedAt, List<Item> items) {}

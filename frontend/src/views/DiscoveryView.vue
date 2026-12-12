@@ -26,7 +26,7 @@ const source = computed(() => sources.value.find(item => item.id === scan.value?
 const offset = ref(0)
 const recent = ref<ImportSummary[]>([])
 const receipt = ref<ImportReceipt>()
-const selected = ref(new Map<number, { entry: DiscoveryEntry, name: string }>())
+const selected = ref(new Map<string, { entry: DiscoveryEntry, name: string }>())
 const maxBatch = 1000
 const editable = computed(() => isAdmin.value && source.value?.enabled && scan.value?.importable
   && scan.value.state === 'COMPLETE' && !submitting.value)
@@ -49,7 +49,8 @@ function defaultName(entry: DiscoveryEntry) {
 }
 
 function eligible(entry: DiscoveryEntry) {
-  return editable.value && (entry.decision === 'NEW' || entry.decision === 'NAME_CONFLICT')
+  return editable.value && typeof entry.projectId === 'string' && /^[1-9]\d*$/.test(entry.projectId)
+    && (entry.decision === 'NEW' || entry.decision === 'NAME_CONFLICT')
     && !entry.archived && !entry.empty && !entry.fork && entry.defaultBranch
     && (selected.value.has(entry.projectId) || selected.value.size < maxBatch)
 }

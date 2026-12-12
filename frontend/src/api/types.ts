@@ -433,7 +433,7 @@ export interface DiscoverySubscription extends DiscoveryDraft {
 }
 
 export interface DiscoveryEntry {
-  projectId: number
+  projectId: string
   fullName: string
   repositoryUrl: string
   defaultBranch: string | null
@@ -463,7 +463,7 @@ export interface ImportSummary {
 
 export interface ImportReceipt extends ImportSummary {
   items: Array<{
-    projectId: number
+    projectId: string
     name: string
     state: 'PENDING' | 'REGISTERED' | 'QUEUED' | 'FAILED'
     serviceId: string | null

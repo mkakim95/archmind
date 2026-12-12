@@ -526,10 +526,12 @@ Loss of provider access leaves the catalog intact. Inspect `branch_head_check`
 and the application log for branch check failures.
 
 Discovery endpoints are under `/archmind/api/discovery`. Writes require the
-session cookie and `X-ArchMind-Discovery: 1`. Supply only project IDs and optional
-names in `selectedNames` and reuse the same `idempotencyKey` for retries of the
-same request. A changed request under that key returns HTTP 409. Revoke the
-administrator grant to stop access for an existing session. The database keeps
+session cookie and `X-ArchMind-Discovery: 1`. Preview and receipt project IDs are
+decimal strings. Preserve them as keys in `selectedNames` so large provider IDs
+stay exact. Use an empty string for the default name or supply a name override.
+Reuse the same `idempotencyKey` for retries of the same request. A changed
+request under that key returns HTTP 409. Revoke the administrator grant
+to stop access for an existing session. The database keeps
 scan previews, import receipts and authorization events until an operator
 applies a retention policy.
 

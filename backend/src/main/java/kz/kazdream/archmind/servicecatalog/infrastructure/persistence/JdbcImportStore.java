@@ -1,5 +1,6 @@
 package kz.kazdream.archmind.servicecatalog.infrastructure.persistence;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -21,7 +22,8 @@ public class JdbcImportStore {
     }
 
     public record Summary(UUID id, UUID scanId) {}
-    public record Item(long projectId, String name, String state, UUID serviceId, UUID jobId,
+    public record Item(@JsonFormat(shape = JsonFormat.Shape.STRING) long projectId,
+            String name, String state, UUID serviceId, UUID jobId,
                        String jobStatus, String errorCode) {}
     public record Receipt(UUID id, UUID scanId, List<Item> items) {}
     public record Claim(UUID id, UUID lease, UUID actor, UUID scanId, UUID serviceId, String name,
