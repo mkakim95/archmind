@@ -15,13 +15,17 @@ import org.springframework.web.client.RestClient;
 public class GiteaClientConfiguration {
 
     @Bean
-    SourceRepositoryClient giteaClient(@Qualifier("giteaRestClient") RestClient client) {
-        return new RestClientGiteaClient(client);
+    SourceRepositoryClient giteaClient(@Qualifier("giteaRestClient") RestClient client, GiteaProperties properties) {
+        return new RestClientGiteaClient(client, installation(properties.apiBaseUrl()));
     }
 
     @Bean
     RepositoryDiscoveryClient giteaDiscovery(@Qualifier("giteaRestClient") RestClient client, GiteaProperties properties) {
         return new GiteaOrganizationDiscovery(client, properties.apiBaseUrl());
+    }
+
+    static java.net.URI installation(java.net.URI apiBaseUrl) {
+        return apiBaseUrl.resolve(apiBaseUrl.getRawPath().replaceFirst("/api/v1/?$", "/"));
     }
 
     @Bean

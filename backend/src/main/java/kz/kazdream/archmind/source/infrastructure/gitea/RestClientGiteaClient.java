@@ -2,6 +2,7 @@ package kz.kazdream.archmind.source.infrastructure.gitea;
 
 import static kz.kazdream.archmind.source.infrastructure.SourceProviderHttpExchange.malformed;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -38,9 +39,15 @@ public final class RestClientGiteaClient implements SourceRepositoryClient {
     private static final int MAX_PAGES = 100;
 
     private final RestClient restClient;
+    private final URI installation;
     private final SourceProviderHttpExchange http;
 
     public RestClientGiteaClient(RestClient restClient) {
+        this(restClient, null);
+    }
+
+    RestClientGiteaClient(RestClient restClient, URI installation) {
+        this.installation = installation;
         this.restClient = restClient;
         this.http = new SourceProviderHttpExchange("Gitea");
     }
@@ -52,7 +59,7 @@ public final class RestClientGiteaClient implements SourceRepositoryClient {
 
     @Override
     public SourceProject getProject(RepositoryCoordinates repository) {
-        RepositoryPath path = RepositoryPath.of(repository);
+        RepositoryPath path = repositoryPath(repository);
         JsonNode body = http.json(
                 () -> restClient.get()
                         .uri(builder -> builder.pathSegment("repos", path.owner(), path.repository()).build())
@@ -73,7 +80,7 @@ public final class RestClientGiteaClient implements SourceRepositoryClient {
 
     @Override
     public SourceBranch getBranch(RepositoryCoordinates repository, String branch) {
-        RepositoryPath path = RepositoryPath.of(repository);
+        RepositoryPath path = repositoryPath(repository);
         JsonNode body = http.json(
                 () -> restClient.get()
                         .uri(builder -> {
@@ -117,7 +124,7 @@ public final class RestClientGiteaClient implements SourceRepositoryClient {
             return new Comparison(mapFileList(body.path("files")), false);
         }
 
-        RepositoryPath path = RepositoryPath.of(repository);
+        RepositoryPath path = repositoryPath(repository);
         JsonNode body = http.json(
                 () -> restClient.get()
                         .uri(builder -> builder.pathSegment(
@@ -180,7 +187,7 @@ public final class RestClientGiteaClient implements SourceRepositoryClient {
 
     @Override
     public List<String> listFiles(RepositoryCoordinates repository, String commitSha) {
-        RepositoryPath path = RepositoryPath.of(repository);
+        RepositoryPath path = repositoryPath(repository);
         var listing = new GitTreeListing();
         int total = -1;
         for (int page = 1; page <= MAX_PAGES; page++) {
@@ -220,7 +227,7 @@ public final class RestClientGiteaClient implements SourceRepositoryClient {
 
     @Override
     public String readFile(RepositoryCoordinates repository, String filePath, String commitSha) {
-        RepositoryPath path = RepositoryPath.of(repository);
+        RepositoryPath path = repositoryPath(repository);
         JsonNode body = http.json(
                 () -> restClient.get()
                         .uri(builder -> {
@@ -259,7 +266,7 @@ public final class RestClientGiteaClient implements SourceRepositoryClient {
     }
 
     private JsonNode commitResponse(RepositoryCoordinates repository, String commitSha) {
-        RepositoryPath path = RepositoryPath.of(repository);
+        RepositoryPath path = repositoryPath(repository);
         return http.json(
                 () -> restClient.get()
                         .uri(builder -> builder.pathSegment(
@@ -407,16 +414,21 @@ public final class RestClientGiteaClient implements SourceRepositoryClient {
         return value.isTextual() && !value.asText().isBlank() ? value.asText() : null;
     }
 
-    private record RepositoryPath(String owner, String repository) {
+    private record RepositoryPath(String owner, String repository) {}
 
-        private static RepositoryPath of(RepositoryCoordinates coordinates) {
-            String path = SourceLinkFormats.repositoryPath(coordinates.repositoryUrl());
-            String[] segments = path.split("/");
-            if (segments.length != 2 || segments[0].isBlank() || segments[1].isBlank()) {
-                throw new IllegalArgumentException(
-                        "Gitea repository URL must identify one owner and one repository");
-            }
-            return new RepositoryPath(segments[0], segments[1]);
+    private RepositoryPath repositoryPath(RepositoryCoordinates coordinates) {
+        String url = coordinates.repositoryUrl();
+        String path = SourceLinkFormats.repositoryPath(url);
+        // Strip only the configured HTTP installation prefix. SSH paths and
+        // existing two-segment registrations keep their original interpretation.
+        if (installation != null && !installation.getPath().equals("/") && url.startsWith(installation.toString())
+                && path.split("/").length > 2) {
+            path = path.substring(installation.getPath().length() - 1);
         }
+        String[] segments = path.split("/");
+        if (segments.length != 2 || segments[0].isBlank() || segments[1].isBlank()) {
+            throw new IllegalArgumentException("Gitea repository URL must identify one owner and one repository");
+        }
+        return new RepositoryPath(segments[0], segments[1]);
     }
 }

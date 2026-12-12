@@ -51,6 +51,28 @@ class RestClientGiteaClientTest {
     }
 
     @Test
+    void importedProjectUnderConfiguredInstallationPrefixCanBeIndexed() {
+        var base = java.net.URI.create("https://gitea.example.com/forge/api/v1");
+        var builder = RestClient.builder().baseUrl(base.toString());
+        var stub = MockRestServiceServer.bindTo(builder).build();
+        var rest = builder.build();
+        stub.expect(requestTo(base + "/orgs/team/repos?page=1&limit=50")).andRespond(withSuccess("""
+                [{"id":41,"full_name":"team/source-service","default_branch":"main",
+                  "clone_url":"https://gitea.example.com/forge/team/source-service.git",
+                  "archived":false,"fork":false,"empty":false}]
+                """, MediaType.APPLICATION_JSON));
+        stub.expect(requestTo(base + "/repos/team/source-service/branches/main")).andRespond(withSuccess("""
+                {"name":"main","commit":{"id":"%s"}}
+                """.formatted(AFTER), MediaType.APPLICATION_JSON));
+        var entry = new GiteaOrganizationDiscovery(rest, base).list("team", null, 50).items().getFirst();
+        var coordinates = new RepositoryCoordinates(SourceProvider.GITEA, entry.projectId(), entry.repositoryUrl());
+        var properties = new GiteaProperties(base, "", "", Duration.ofSeconds(1), Duration.ofSeconds(1));
+        var reader = new GiteaClientConfiguration().giteaClient(rest, properties);
+        assertThat(reader.getBranch(coordinates, entry.defaultBranch()).headCommitSha()).isEqualTo(AFTER);
+        stub.verify();
+    }
+
+    @Test
     void preservesUncertainRenameMetadataButRejectsAnUnverifiedBase() {
         server.expect(requestTo(containsString("/compare/" + BEFORE + "..." + AFTER)))
                 .andRespond(withSuccess("""

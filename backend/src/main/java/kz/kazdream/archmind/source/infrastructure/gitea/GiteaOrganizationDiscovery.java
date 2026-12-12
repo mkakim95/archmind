@@ -26,7 +26,7 @@ final class GiteaOrganizationDiscovery implements RepositoryDiscoveryClient {
 
     GiteaOrganizationDiscovery(RestClient restClient, URI apiBaseUrl) {
         this.restClient = restClient;
-        this.installation = apiBaseUrl.resolve(apiBaseUrl.getRawPath().replaceFirst("/api/v1/?$", "/"));
+        this.installation = GiteaClientConfiguration.installation(apiBaseUrl);
     }
 
     @Override
