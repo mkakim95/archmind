@@ -7,9 +7,9 @@ import java.time.Instant;
  * design: it travels only in the {@code HttpOnly} cookie, so a script on the
  * page can learn that somebody is signed in without being able to replay it.
  */
-public record SessionView(boolean authenticated, String username, Instant expiresAt) {
+public record SessionView(boolean authenticated, String username, Instant expiresAt, boolean discoveryAdmin) {
 
     static SessionView anonymous() {
-        return new SessionView(false, null, null);
+        return new SessionView(false, null, null, false);
     }
 }

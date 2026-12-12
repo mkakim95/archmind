@@ -1,5 +1,7 @@
 package kz.kazdream.archmind.auth.infrastructure.web;
 
+import kz.kazdream.archmind.auth.application.DiscoveryAccess;
+import org.springframework.beans.factory.annotation.Autowired;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.time.Duration;
@@ -27,9 +29,17 @@ public class AuthController {
 
     private final AuthProperties properties;
 
-    public AuthController(AuthenticationService authentication, AuthProperties properties) {
+    private final DiscoveryAccess access;
+
+    @Autowired
+    public AuthController(AuthenticationService authentication, AuthProperties properties, DiscoveryAccess access) {
         this.authentication = authentication;
         this.properties = properties;
+        this.access = access;
+    }
+
+    AuthController(AuthenticationService authentication, AuthProperties properties) {
+        this(authentication, properties, null);
     }
 
     @PostMapping("/login")
@@ -43,7 +53,7 @@ public class AuthController {
                 .header(
                         HttpHeaders.SET_COOKIE,
                         SessionCookies.issue(servletRequest, session.token(), ttl).toString())
-                .body(new SessionView(true, session.username(), session.expiresAt()));
+                .body(view(session));
     }
 
     /**
@@ -68,11 +78,15 @@ public class AuthController {
     SessionView session(HttpServletRequest servletRequest) {
         Object attribute = servletRequest.getAttribute(AuthenticationFilter.SESSION_ATTRIBUTE);
         if (attribute instanceof AuthSession session) {
-            return new SessionView(true, session.username(), session.expiresAt());
+            return view(session);
         }
         return properties.enabled()
                 ? SessionView.anonymous()
-                : new SessionView(true, properties.username(), null);
+                : new SessionView(true, properties.username(), null, false);
+    }
+
+    private SessionView view(AuthSession session) {
+        return new SessionView(true, session.username(), session.expiresAt(), access != null && access.canDiscover(session));
     }
 
     /**
