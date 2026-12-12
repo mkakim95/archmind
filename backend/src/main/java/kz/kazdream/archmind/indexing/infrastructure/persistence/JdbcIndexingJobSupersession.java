@@ -19,20 +19,15 @@ final class JdbcIndexingJobSupersession {
     }
 
     void supersedeStaleFullJobs(Instant supersededAt, String idempotencyKey) {
-        jdbc.sql("""
-                        WITH superseded AS (
-                            UPDATE indexing_job job
-                            SET status = 'SUPERSEDED',
-                                finished_at = :at,
-                                claim_at = NULL,
-                                heartbeat_at = NULL,
-                                last_error = 'SUPERSEDED_BY_NEWER_BRANCH_FRONTIER',
-                                failure_detail = NULL,
-                                updated_at = :at
-                            FROM indexed_commit indexed
+        // A poll must not hold a stale job and then wait for its publisher's catalog lock.
+        var affected = jdbc.sql("""
+                        WITH stale AS MATERIALIZED (
+                            SELECT job.id
+                            FROM service_catalog_entry catalog
+                            JOIN indexed_commit indexed ON indexed.service_id = catalog.service_id
                             JOIN repository_branch branch ON branch.id = indexed.branch_id
-                            WHERE job.indexed_commit_id = indexed.id
-                              AND job.job_type = 'FULL'
+                            JOIN indexing_job job ON job.indexed_commit_id = indexed.id
+                            WHERE job.job_type = 'FULL'
                               AND job.status IN ('ACCEPTED', 'RETRYABLE')
                               AND (CAST(:idempotencyKey AS varchar) IS NULL
                                   OR job.idempotency_key = :idempotencyKey)
@@ -43,19 +38,35 @@ final class JdbcIndexingJobSupersession {
                                   OR (job.trigger_type = 'WEBHOOK'
                                       AND branch.head_commit_sha IS DISTINCT FROM job.before_commit_sha)
                               )
+                            FOR NO KEY UPDATE OF catalog, branch, job SKIP LOCKED
+                        ), superseded AS (
+                            UPDATE indexing_job job
+                            SET status = 'SUPERSEDED',
+                                finished_at = :at,
+                                claim_at = NULL,
+                                heartbeat_at = NULL,
+                                last_error = 'SUPERSEDED_BY_NEWER_BRANCH_FRONTIER',
+                                failure_detail = NULL,
+                                updated_at = :at
+                            WHERE job.id IN (SELECT id FROM stale)
                             RETURNING job.indexed_commit_id
+                        ), retired AS (
+                            UPDATE indexed_commit indexed
+                            SET status = 'RETIRED',
+                                completed_at = :at,
+                                last_error = 'SUPERSEDED_BY_NEWER_BRANCH_FRONTIER',
+                                updated_at = :at
+                            WHERE indexed.id IN (SELECT indexed_commit_id FROM superseded) AND indexed.status <> 'SUCCEEDED'
                         )
-                        UPDATE indexed_commit indexed
-                        SET status = 'RETIRED',
-                            completed_at = :at,
-                            last_error = 'SUPERSEDED_BY_NEWER_BRANCH_FRONTIER',
-                            updated_at = :at
-                        WHERE indexed.id IN (SELECT indexed_commit_id FROM superseded) AND indexed.status <> 'SUCCEEDED'
+                        SELECT DISTINCT indexed.branch_id
+                        FROM indexed_commit indexed JOIN superseded ON superseded.indexed_commit_id = indexed.id
                         """)
                 .param("at", databaseTime(supersededAt))
                 .param("idempotencyKey", idempotencyKey, Types.VARCHAR)
-                .update();
-        catalog.reconcileAfterSupersession(supersededAt);
+                .query(UUID.class).list();
+        if (!affected.isEmpty()) {
+            catalog.reconcileAfterSupersession(supersededAt, affected);
+        }
     }
 
     /** A verified branch rewrite or gap invalidates every queued step except the pinned target. */

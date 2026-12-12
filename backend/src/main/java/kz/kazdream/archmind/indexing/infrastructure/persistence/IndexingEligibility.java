@@ -20,14 +20,15 @@ public final class IndexingEligibility {
             )
             """;
 
+    // PostgreSQL takes row locks in range table order. Match admission and publication
+    // so SKIP LOCKED never retains a job lock when its catalog row is busy.
     public static final String FROM_AND_WHERE = """
-            FROM indexing_job job
-            JOIN indexed_commit indexed ON indexed.id = job.indexed_commit_id
-            JOIN repository_branch repo_branch ON repo_branch.id = indexed.branch_id
-            JOIN service_catalog_entry catalog
-              ON catalog.service_id = indexed.service_id
-             AND catalog.repository_id = indexed.repository_id
-             AND catalog.indexed_branch_id = indexed.branch_id
+            FROM service_catalog_entry catalog
+            JOIN repository_branch repo_branch ON repo_branch.id = catalog.indexed_branch_id
+            JOIN indexed_commit indexed ON indexed.branch_id = repo_branch.id
+             AND indexed.service_id = catalog.service_id
+             AND indexed.repository_id = catalog.repository_id
+            JOIN indexing_job job ON job.indexed_commit_id = indexed.id
             JOIN registered_service service ON service.id = indexed.service_id
             WHERE repo_branch.status = 'ACTIVE'
               AND service.status = 'ACTIVE'

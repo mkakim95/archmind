@@ -6,7 +6,6 @@ import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 import kz.kazdream.archmind.indexing.application.port.out.IndexStage;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingAnalysisContextStore;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingFileStore;
@@ -38,7 +37,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.TransientDataAccessException;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
@@ -63,7 +61,7 @@ public class SingleIndexingWorker {
     private static final String METADATA_VERSION = "deployment-metadata@1";
     private final String metadataSignature;
     private final String contextSignature;
-    private final AtomicBoolean executing = new AtomicBoolean();
+    private volatile boolean abandoning;
 
     @Autowired
     public SingleIndexingWorker(
@@ -127,33 +125,27 @@ public class SingleIndexingWorker {
         this.clock = clock;
     }
 
-    @Scheduled(
-            fixedDelayString = "${archmind.indexing.poll-interval:1s}",
-            initialDelayString = "${archmind.indexing.initial-delay:0s}")
-    public void poll() {
-        runOne();
+    /** Stop renewals even when a provider ignores or clears the shutdown interrupt. */
+    void abandonAttempts() {
+        abandoning = true;
     }
 
     public boolean runOne() {
-        if (!executing.compareAndSet(false, true)) {
+        if (abandoning) {
+            return false;
+        }
+        var claimed = lifecycle.claimNext();
+        if (claimed.isEmpty()) {
             return false;
         }
         try {
-            var claimed = lifecycle.claimNext();
-            if (claimed.isEmpty()) {
-                return false;
-            }
-            try {
-                execute(claimed.get());
-            } catch (IndexingLeaseLostException lost) {
-                var job = claimed.get();
-                OperationsMetrics.GLOBAL.indexFinished(Result.LEASE_LOST, job.claimAt(), job.createdAt(), clock.instant());
-                LOGGER.info("Discarded obsolete indexing attempt job={}", claimed.get().id());
-            }
-            return true;
-        } finally {
-            executing.set(false);
+            execute(claimed.get());
+        } catch (IndexingLeaseLostException lost) {
+            var job = claimed.get();
+            OperationsMetrics.GLOBAL.indexFinished(Result.LEASE_LOST, job.claimAt(), job.createdAt(), clock.instant());
+            LOGGER.info("Discarded obsolete indexing attempt job={}", claimed.get().id());
         }
+        return true;
     }
 
     private void execute(IndexingJob job) {
@@ -163,7 +155,8 @@ public class SingleIndexingWorker {
                 "Indexing job started service={} job={} branch={} commit={} type={} attempt={}",
                 job.serviceId(), job.id(), job.branch(), job.targetCommitSha(), job.type(), job.attemptCount());
         try {
-            try (var heartbeat = progress.renewDuringAnalysis()) {
+            try (var heartbeat = progress.renewDuringAnalysis(() -> abandoning)) {
+                progress.checkLease();
                 var pipeline = analysisContexts.deploymentOnly(job.repositoryId())
                         ? AnalyzerPipeline.METADATA_ONLY : analyzers;
                 boolean reconstruct = job.requiresFullRefresh()
@@ -185,7 +178,9 @@ public class SingleIndexingWorker {
         } catch (IndexingCancelledException cancelled) {
             lifecycle.cancelled(job, progress.current());
         } catch (RuntimeException failure) {
-            handleFailure(job, progress.current(), failure);
+            if (!abandoning) {
+                handleFailure(job, progress.current(), failure);
+            }
         }
     }
 
@@ -206,6 +201,7 @@ public class SingleIndexingWorker {
                 new SourceDeliveryContext(null, null),
                 job.createdAt());
         var changeSet = changes.load(event);
+        progress.checkLease();
         if (!changeSet.complete()) {
             processFull(job, progress, true, pipeline);
             return;
@@ -313,6 +309,7 @@ public class SingleIndexingWorker {
                 snapshots.load(job.repository(), job.targetCommitSha()),
                 properties.snapshotContentCache().toBytes(),
                 fileFilter::accepts);
+        progress.checkLease();
         jobs.updateCommitMetadata(
                 job.id(), job.claimToken(), snapshot.targetCommit().authoredAt(), snapshot.targetCommit().committedAt());
         // Excluded paths are dropped from the listing, so anything indexed under an earlier

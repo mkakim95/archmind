@@ -119,6 +119,8 @@ archmind:
       connect-timeout: ${ARCHMIND_GITEA_CONNECT_TIMEOUT:3s}
       read-timeout: ${ARCHMIND_GITEA_READ_TIMEOUT:20s}
   indexing:
+    workers: ${ARCHMIND_INDEXING_WORKERS:1}
+    shutdown-grace: ${ARCHMIND_INDEXING_SHUTDOWN_GRACE:30s}
     initial-delay: ${ARCHMIND_INDEXING_INITIAL_DELAY:0s}
     poll-interval: ${ARCHMIND_INDEXING_POLL_INTERVAL:1s}
     lease-duration: ${ARCHMIND_INDEXING_LEASE_DURATION:2m}

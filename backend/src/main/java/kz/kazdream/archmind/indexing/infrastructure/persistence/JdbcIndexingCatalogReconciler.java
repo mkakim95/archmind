@@ -3,6 +3,8 @@ package kz.kazdream.archmind.indexing.infrastructure.persistence;
 import static kz.kazdream.archmind.indexing.infrastructure.persistence.IndexingPersistenceSupport.databaseTime;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 final class JdbcIndexingCatalogReconciler {
@@ -13,16 +15,9 @@ final class JdbcIndexingCatalogReconciler {
         this.jdbc = jdbc;
     }
 
-    void reconcileAfterSupersession(Instant supersededAt) {
+    void reconcileAfterSupersession(Instant supersededAt, List<UUID> branches) {
         jdbc.sql("""
-                        WITH affected_branch AS (
-                            SELECT DISTINCT indexed.branch_id
-                            FROM indexing_job job
-                            JOIN indexed_commit indexed ON indexed.id = job.indexed_commit_id
-                            WHERE job.status = 'SUPERSEDED'
-                              AND job.last_error = 'SUPERSEDED_BY_NEWER_BRANCH_FRONTIER'
-                              AND job.finished_at = :at
-                        ), latest AS (
+                        WITH latest AS (
                             SELECT DISTINCT ON (indexed.branch_id)
                                    indexed.branch_id,
                                    indexed.id AS indexed_commit_id,
@@ -30,8 +25,7 @@ final class JdbcIndexingCatalogReconciler {
                                    job.status
                             FROM indexing_job job
                             JOIN indexed_commit indexed ON indexed.id = job.indexed_commit_id
-                            JOIN affected_branch affected ON affected.branch_id = indexed.branch_id
-                            WHERE job.status <> 'SUPERSEDED'
+                            WHERE indexed.branch_id IN (:branches) AND job.status <> 'SUPERSEDED'
                             ORDER BY indexed.branch_id, job.created_at DESC, job.id DESC
                         )
                         UPDATE service_catalog_entry catalog
@@ -46,6 +40,7 @@ final class JdbcIndexingCatalogReconciler {
                         WHERE catalog.indexed_branch_id = latest.branch_id AND catalog.last_indexed_commit IS NULL
                           AND latest.status <> 'COMPLETED'
                         """)
+                .param("branches", branches)
                 .param("at", databaseTime(supersededAt))
                 .update();
     }

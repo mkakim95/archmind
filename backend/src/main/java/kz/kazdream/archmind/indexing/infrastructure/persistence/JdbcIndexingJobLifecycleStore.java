@@ -27,16 +27,31 @@ final class JdbcIndexingJobLifecycleStore {
         this.frontier = frontier;
     }
 
+    // Admission and supersession hold the catalog before the job. Terminal transitions
+    // also write the catalog, so taking the job first would invert that order.
+    private void lockCatalog(UUID jobId) {
+        jdbc.sql("""
+                SELECT catalog.service_id FROM service_catalog_entry catalog
+                JOIN indexed_commit ic ON ic.service_id = catalog.service_id
+                JOIN indexing_job job ON job.indexed_commit_id = ic.id
+                WHERE job.id = :id FOR NO KEY UPDATE OF catalog
+                """).param("id", jobId).query(UUID.class).optional();
+    }
+
     void updateCommitMetadata(UUID jobId, UUID claimToken, Instant authoredAt, Instant committedAt) {
         jdbc.sql("""
                         UPDATE repository_commit rc
                         SET authored_at = COALESCE(:authoredAt, authored_at),
                             committed_at = COALESCE(:committedAt, committed_at)
                         FROM indexed_commit ic
-                        JOIN (SELECT indexed_commit_id, id FROM indexing_job
-                              WHERE id = :jobId AND status = 'RUNNING' AND claim_token = :token
-                                AND cancel_requested_at IS NULL AND heartbeat_at + lease_duration > clock_timestamp()
-                              FOR UPDATE) j ON j.indexed_commit_id = ic.id
+                        JOIN (SELECT job.indexed_commit_id, job.id
+                              FROM service_catalog_entry catalog
+                              JOIN indexed_commit target ON target.service_id = catalog.service_id
+                              JOIN indexing_job job ON job.indexed_commit_id = target.id
+                              WHERE job.id = :jobId AND job.status = 'RUNNING' AND job.claim_token = :token
+                                AND job.cancel_requested_at IS NULL
+                                AND job.heartbeat_at + job.lease_duration > clock_timestamp()
+                              FOR NO KEY UPDATE OF catalog, job) j ON j.indexed_commit_id = ic.id
                         WHERE j.id = :jobId AND rc.id = ic.commit_id
                         """)
                 .param("authoredAt", databaseTime(authoredAt), Types.TIMESTAMP_WITH_TIMEZONE)
@@ -91,6 +106,7 @@ final class JdbcIndexingJobLifecycleStore {
 
     /** Keep the counters for diagnosis. The private stage is discarded. */
     void markCancelled(UUID jobId, UUID claimToken, IndexingProgress progress, Instant transitionedAt) {
+        lockCatalog(jobId);
         int updated = jdbc.sql("""
                         UPDATE indexing_job
                         SET status = 'CANCELLED',
@@ -131,6 +147,7 @@ final class JdbcIndexingJobLifecycleStore {
     }
 
     IndexingCancellation requestCancellation(UUID jobId, Instant requestedAt) {
+        lockCatalog(jobId);
         int stopped = jdbc.sql("""
                         UPDATE indexing_job
                         SET status = 'CANCELLED',
@@ -248,6 +265,7 @@ final class JdbcIndexingJobLifecycleStore {
             Instant availableAt,
             IndexingFailure failure,
             Instant transitionedAt) {
+        lockCatalog(jobId);
         int updated = jdbc.sql("""
                         UPDATE indexing_job
                         SET status = :status,

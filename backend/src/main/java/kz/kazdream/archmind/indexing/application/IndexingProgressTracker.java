@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.UnaryOperator;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingJobRepository;
 import kz.kazdream.archmind.indexing.domain.IndexingProgress;
@@ -32,6 +33,7 @@ final class IndexingProgressTracker {
     private final Clock clock;
     private final Duration interval;
 
+    private BooleanSupplier abandoned = () -> false;
     private volatile RuntimeException heartbeatFailure;
     private volatile IndexingProgress progress = IndexingProgress.started(0);
     private Instant writtenAt;
@@ -51,7 +53,8 @@ final class IndexingProgressTracker {
     }
 
     /** Provider pagination and individual file reads can outlast the lease without a progress tick. */
-    ScheduledExecutorService renewDuringAnalysis() {
+    ScheduledExecutorService renewDuringAnalysis(BooleanSupplier abandoned) {
+        this.abandoned = abandoned;
         var timer = Executors.newSingleThreadScheduledExecutor(
                 Thread.ofVirtual().name("indexing-heartbeat-" + jobId).factory());
         timer.scheduleWithFixedDelay(() -> {
@@ -65,6 +68,9 @@ final class IndexingProgressTracker {
     }
 
     void checkLease() {
+        if (abandoned.getAsBoolean()) {
+            throw new IndexingLeaseLostException(jobId);
+        }
         if (heartbeatFailure != null) {
             throw heartbeatFailure;
         }

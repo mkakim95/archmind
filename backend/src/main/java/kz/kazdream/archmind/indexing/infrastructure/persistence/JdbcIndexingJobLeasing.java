@@ -12,6 +12,16 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 final class JdbcIndexingJobLeasing {
 
+    private static final String ELIGIBLE = JdbcLegacyIndexRecoveryStore.UNRECOVERED + """
+            SELECT job.id
+            """ + IndexingEligibility.FROM_AND_WHERE + """
+              AND (
+                  (job.status IN ('ACCEPTED', 'RETRYABLE')
+                      AND job.available_at <= :claimedAt)
+                  OR (job.status = 'RUNNING' AND job.heartbeat_at < :staleBefore)
+              )
+            """;
+
     private final JdbcClient jdbc;
     private final JdbcIndexingJobReader jobs;
     private final JdbcIndexingJobSupersession supersession;
@@ -27,16 +37,8 @@ final class JdbcIndexingJobLeasing {
 
     Optional<IndexingJob> claimNext(Instant claimedAt, Instant staleBefore) {
         supersession.supersedeStaleFullJobs(claimedAt, null);
-        Optional<UUID> candidate = jdbc.sql(JdbcLegacyIndexRecoveryStore.UNRECOVERED + """
-                        SELECT job.id
-                        """ + IndexingEligibility.FROM_AND_WHERE + """
-                          AND (
-                              (job.status IN ('ACCEPTED', 'RETRYABLE')
-                                  AND job.available_at <= :claimedAt)
-                              OR (job.status = 'RUNNING' AND job.heartbeat_at < :staleBefore)
-                          )
+        Optional<UUID> candidate = jdbc.sql(ELIGIBLE + """
                         ORDER BY CASE WHEN job.status = 'RUNNING' THEN 0 ELSE 1 END,
-                                 CASE WHEN job.job_type = 'FULL' THEN 0 ELSE 1 END,
                                  job.available_at, job.created_at, job.id
                         FOR NO KEY UPDATE OF catalog, repo_branch, job SKIP LOCKED
                         LIMIT 1
@@ -51,6 +53,16 @@ final class JdbcIndexingJobLeasing {
         }
 
         UUID jobId = candidate.get();
+        // At READ COMMITTED, another claim can commit between the candidate snapshot and
+        // acquisition of the branch lock. Re-read the anti-join under that lock before writing.
+        if (jdbc.sql(ELIGIBLE + " AND job.id = :id")
+                .param("claimedAt", databaseTime(claimedAt))
+                .param("legacy", LEGACY_REINDEX_REQUIRED)
+                .param("staleBefore", databaseTime(staleBefore))
+                .param("id", jobId)
+                .query(UUID.class).optional().isEmpty()) {
+            return Optional.empty();
+        }
         jdbc.sql("DELETE FROM index_stage WHERE job_id = :id").param("id", jobId).update();
         IndexingJob candidateJob = jobs.findById(jobId).orElseThrow();
         if (candidateJob.type() == IndexingJobType.FULL) {
