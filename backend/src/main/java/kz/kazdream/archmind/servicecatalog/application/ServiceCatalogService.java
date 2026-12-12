@@ -28,6 +28,7 @@ import kz.kazdream.archmind.linking.application.port.out.ProjectionReadinessQuer
 import kz.kazdream.archmind.source.domain.SourceProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -168,7 +169,7 @@ public class ServiceCatalogService
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ServiceIndexingStatusView getIndexingStatus(UUID serviceId) {
         return statusView(required(serviceId), projectionReadiness.status(serviceId), embeddings.coverage(serviceId));
     }
