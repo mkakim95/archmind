@@ -93,8 +93,8 @@ public class DiscoveryImportService {
     public void retry(UUID id) {
         UUID actor = access.requireAdmin("RETRY_IMPORT", id);
         transactions.executeWithoutResult(tx -> {
-            scans.requireImportable(store.get(id).scanId());
-            store.retry(id, actor);
+            boolean current = scans.lockCompletedScan(store.get(id).scanId());
+            store.retry(id, actor, current);
         });
     }
 
@@ -155,7 +155,9 @@ public class DiscoveryImportService {
         }
         var prepared = indexing.prepareInitial(service);
         transactions.executeWithoutResult(tx -> {
-            if (authorized(item)) store.enqueue(item, prepared);
+            if (!authorized(item)) return;
+            scans.lockCompletedScan(item.scanId());
+            store.enqueue(item, prepared);
         });
     }
 

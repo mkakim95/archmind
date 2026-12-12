@@ -95,6 +95,11 @@ class JdbcDiscoveryImportIT {
                         new SourceDeliveryContext(null, null), Instant.now());
                 scheduler.accept(event);
                 scheduler.accept(event);
+                // A newer inventory cannot recover an already registered entry by importing it again.
+                jdbc.update("""
+                        INSERT INTO discovery_scan(id,subscription_id,actor,state)
+                        VALUES (gen_random_uuid(),?,?,'COMPLETE')
+                        """, subscription, actor);
             }
             imports.retry(id);
             assertThat(imports.runOneItem()).isTrue();
@@ -112,21 +117,26 @@ class JdbcDiscoveryImportIT {
             assertThat(imports.get(id).items().getFirst().jobStatus()).isEqualTo("COMPLETED");
             assertThat(imports.submit(scan, selected, "batch-01")).isEqualTo(id);
             assertThat(imports.runOneItem()).isFalse();
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM indexing_job j JOIN indexed_commit c ON c.id=j.indexed_commit_id
+                    WHERE c.service_id=? AND j.job_type='FULL' AND c.commit_sha=?
+                    """, Integer.class, item.serviceId(), sha)).isOne();
+            if (webhook) {
+                assertThatThrownBy(() -> imports.submit(scan, selected, "batch-02"))
+                        .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+                return;
+            }
             UUID duplicate = imports.submit(scan, Map.of(project, "another-name"), "batch-02");
             assertThat(imports.runOneItem()).isTrue();
             var conflict = imports.get(duplicate).items().getFirst();
             assertThat(conflict.errorCode()).isEqualTo("DUPLICATE_SOURCE_PROJECT");
             assertThat(conflict.serviceId()).isNull();
             assertThat(conflict.jobId()).isNull();
-            assertThat(jdbc.queryForObject("""
-                    SELECT count(*) FROM indexing_job j JOIN indexed_commit c ON c.id=j.indexed_commit_id
-                    WHERE c.service_id=? AND j.job_type='FULL' AND c.commit_sha=?
-                    """, Integer.class, item.serviceId(), sha)).isOne();
         } finally {
             jdbc.update("DELETE FROM discovery_import WHERE scan_id=?", scan);
             jdbc.update("DELETE FROM registered_service WHERE stable_key=?", name);
             jdbc.update("DELETE FROM discovery_entry WHERE scan_id=?", scan);
-            jdbc.update("DELETE FROM discovery_scan WHERE id=?", scan);
+            jdbc.update("DELETE FROM discovery_scan WHERE subscription_id=?", subscription);
             jdbc.update("DELETE FROM discovery_subscription WHERE id=?", subscription);
             jdbc.update("DELETE FROM access_principal WHERE id=?", actor);
         }

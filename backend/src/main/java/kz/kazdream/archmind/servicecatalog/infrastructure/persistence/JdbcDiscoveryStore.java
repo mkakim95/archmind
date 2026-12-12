@@ -90,14 +90,22 @@ public class JdbcDiscoveryStore {
 
     /** Caller keeps this transaction open until the import write commits. The target group FK is restrictive. */
     public void requireImportable(UUID scanId) {
+        if (!lockCompletedScan(scanId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Discovery preview superseded");
+        }
+    }
+
+    /** Registered items no longer depend on preview freshness. Pausing still stops their admission. */
+    public boolean lockCompletedScan(UUID scanId) {
         // Acquire the lock first, then take a fresh READ COMMITTED snapshot after any concurrent enqueue.
         var locked = jdbc.queryForList("""
                 SELECT sub.id FROM discovery_subscription sub JOIN discovery_scan s ON sub.id=s.subscription_id
-                WHERE s.id=? FOR UPDATE OF sub
+                WHERE s.id=? AND sub.enabled AND s.state='COMPLETE' FOR UPDATE OF sub
                 """, UUID.class, scanId);
-        if (locked.isEmpty() || !jdbc.queryForObject(SCAN, (rs, i) -> rs.getBoolean("importable"), scanId)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Discovery preview unavailable or superseded");
+        if (locked.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Discovery preview unavailable");
         }
+        return jdbc.queryForObject(SCAN, (rs, i) -> rs.getBoolean("importable"), scanId);
     }
 
     public UUID enqueue(UUID subscription, UUID actor) {

@@ -65,12 +65,13 @@ public class JdbcImportStore {
         if (count != 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid selection");
     }
 
-    public void retry(UUID id, UUID actor) {
+    public void retry(UUID id, UUID actor, boolean current) {
         jdbc.update("""
                 UPDATE discovery_import_item i SET state=CASE WHEN service_id IS NULL THEN 'PENDING' ELSE 'REGISTERED' END,
                     error_code=null, updated_at=now()
                 FROM discovery_import b WHERE b.id=i.import_id AND b.id=? AND b.actor=? AND i.state='FAILED'
-                """, id, actor);
+                    AND (? OR i.service_id IS NOT NULL)
+                """, id, actor, current);
     }
 
     public Optional<Claim> claim() {
