@@ -58,6 +58,7 @@ async function leave() {
           {{ t('app.services') }}
         </RouterLink>
         <RouterLink to="/map">{{ t('map.nav') }}</RouterLink>
+        <RouterLink to="/operations">{{ t('operations.nav') }}</RouterLink>
       </nav>
 
       <div class="header-actions">
@@ -101,3 +102,7 @@ async function leave() {
     </main>
   </div>
 </template>
+
+<style scoped>
+.app-header nav { flex-wrap: wrap; }
+</style>

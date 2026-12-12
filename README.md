@@ -203,6 +203,7 @@ single Spring Boot root resource without a separate frontend server:
 | --- | --- |
 | `/#/chat` | Select one or more active services, ask a question, and inspect answer evidence and an optional verified diagram |
 | `/#/services` | List, register, edit, activate, and manually reindex services |
+| `/#/operations` | Compare each active service's publication and latest attempt, inspect branch, projection and vector status, and open the service for recovery |
 | `/#/services/{id}` | Inspect the last indexed commit, semantic search coverage, live/recent jobs, verified APIs, Kafka relations, tables, and service dependencies |
 | `/#/settings` | Select, test, save, enable, and hot-apply an LLM provider without restarting ArchMind |
 
@@ -555,6 +556,7 @@ controller-relative paths are:
 | `GET /api/services/{id}/indexing-jobs/{jobId}` | Inspect job progress and failure status |
 | `POST /api/services/{id}/indexing-jobs/{jobId}/cancel` | Ask a queued or running job to stop |
 | `GET /api/indexing-jobs/active` | Read every unfinished job across the catalog in one request |
+| `GET /api/operations/services?offset=0&limit=50` | Read an active service snapshot with `items`, `hasMore` and `asOf`. Offset must be nonnegative and limit must be 1–100 |
 | `GET /api/service-groups` | List the group tree ordered by materialized path |
 | `POST /api/service-groups` | Create a top-level group or a subgroup |
 | `PUT /api/service-groups/{id}` | Rename a group or move it under another parent |
@@ -876,6 +878,9 @@ endpoint. Batch size, retry count/delay, lease, polling, and timeouts have
 separate `ARCHMIND_EMBEDDING_*` settings in `application.yml`.
 
 ### Failure recovery
+
+Start with **Operations** and the [operator runbook](docs/operations.md) for
+monitoring, recovery decisions and the isolated backup restore drill.
 
 Jobs, file replacements, evidence, chunks, and embedding work are durable. On
 restart the worker reclaims only an expired lease and replays the same job

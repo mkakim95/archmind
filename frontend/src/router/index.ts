@@ -49,6 +49,11 @@ const router = createRouter({
       component: () => import('../views/LandscapeView.vue'),
     },
     {
+      path: '/operations',
+      name: 'operations',
+      component: () => import('../views/OperationsView.vue'),
+    },
+    {
       path: '/services',
       name: 'services',
       component: () => import('../views/ServicesView.vue'),

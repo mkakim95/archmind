@@ -82,3 +82,81 @@ the intended ready revision. In this fixture, search stayed below the one-second
 p95 target and incremental readiness below five minutes. Real source latency,
 repository size and polling delays remain unmeasured. Keep concurrency at one
 until a representative pilot confirms capacity.
+
+## Choose a recovery action
+
+Open **Operations** (`/#/operations`) in the isolated operator installation.
+Each page is a separate sample of active services. Check **As of** first.
+If the page is stale or automatic updates stopped, refresh before acting.
+Select the service name to inspect recent jobs and use its existing controls.
+A failed attempt for commit B can leave A published. A later publication of
+A can also have a different generation. Record both SHA and generation.
+
+| Observation | Action and verification |
+| --- | --- |
+| No publication | Check for an active job or queued retry first. If idle, verify repository and branch access, then request the initial full index. |
+| Head unknown | Verify the branch check schedule, repository binding, credentials and provider availability. Respect provider throttling and wait for a recent successful check. The page reads stored observations only. |
+| Head differs or update pending | If the observed tip is queued, monitor its progress. Otherwise inspect delivery and reconciliation. After missed updates, request a full index at the current head if reconciliation cannot close the gap. |
+| Waiting or blocked | Compare the oldest wait, retry time and active heartbeat in the sample with recent jobs. These can belong to different jobs. Resolve the predecessor first. Leave a transient failure in place through its scheduled retry. |
+| Expired lease | Check worker and database health. Restore a single worker and allow automatic reclaim. Confirm a new heartbeat or terminal result. If expiry persists across samples, inspect worker logs before admitting more work. |
+| Latest attempt failed | Review the failure in the service job history. Fix source access, invalid inputs or analyzer errors before requesting a full reindex. Verify the intended head, successful publication and generation change. A request receipt alone does not establish publication. |
+| Projection incomplete | Pending reconciliation can lag publication. Check worker health and failure logs. Rebuild source when the projection reports `REINDEX_REQUIRED`. Confirm `READY` for the exact published revision and current contract before relying on cross-service results. |
+| Embeddings disabled, pending or failed | Leave disabled work dormant. Monitor pending coverage, including eligible chunks without a queue row. For failures, restore model access and select **Retry failed embeddings**. Verify failed counts fall and ready coverage rises without changing the publication or projection. |
+
+Recheck a structured lookup and its immutable citations after recovery. A branch
+comparison says nothing about the deployed version. Do not edit publication
+markers, projection frontiers, leases or queue rows by hand.
+
+## Rehearse a backup restore
+
+1. Use a disposable pilot with a saved citation, a known publication and
+   pending work. Stop ingress, schedulers and workers before recording the
+   reference state. Keep the matching application image, Flyway version,
+   PostgreSQL and pgvector versions with the backup. Record the backup time.
+2. On an isolated PostgreSQL instance with matching extensions, restore a copy
+   into a new empty database. Keep application processes disconnected and
+   block network access to real providers and model endpoints. For a custom
+   format archive, use a dedicated restore role and a disposable target.
+
+   ```sh
+   pg_restore --exit-on-error --single-transaction --dbname="$DRILL_DB_URL" "$BACKUP_COPY"
+   ```
+
+3. Before connecting any worker, compare the restored state with the reference
+   in a read-only transaction. Check enabled and disabled `access_principal`
+   rows, `administrator_grant`, `group_grant`, database privileges and audit
+   history. Stop on unexpected access. Discovery grants cover discovery only.
+4. Compare service bindings, publication SHAs and generations, including
+   active services without publications. Check `published_service_revision`
+   against the catalog. Follow a saved `chat_message_evidence` link to
+   `evidence` and verify repository, immutable SHA, path and line range against
+   the pinned fixture. Historical citations may reference retired evidence.
+   Confirm it stays out of `active_evidence`.
+5. Check each ready `architecture_projection_frontier` against the exact
+   published commit, publication generation and `architecture_projection_contract`.
+   Compare pending, running, retryable and failed work in `indexing_job`,
+   `architecture_reconciliation_job` and `chunk_embedding`, including retry
+   times and outstanding leases. Record overdue branch checks. Stop on any
+   unexplained difference and repeat from a verified backup.
+6. Only after these checks pass, start one matching instance against the copy
+   with isolated fixture endpoints. Observe reclaim and retry, then verify
+   final SHAs, generations, projection readiness, citations and vector coverage.
+   Record elapsed restore time, recovery point and discrepancies. Shut down
+   the drill and dispose of the copy under the pilot retention policy.
+
+### Local rehearsal on 2026-12-12
+
+A PostgreSQL 18.3 custom-format backup of the synthetic 100-service trial
+restored into an empty database on the same local cluster in 0.12 seconds.
+Before application startup, row counts and sorted row digests for every public
+table and the database table grants matched the source. The comparison included
+the discovery grants, 100 current ready projections, 200 completed indexing jobs
+and one accepted job. A saved citation still resolved to the original repository,
+SHA, file and lines 1–6 and remained outside active evidence.
+
+With workers delayed, the restored application reported one eligible job and
+100 unavailable branch checks. Both the operations API and Prometheus returned
+HTTP 401 anonymously and served data with a local operator session. The drill
+stopped before replaying the pending job. Reclaim and rollback were exercised
+separately by the database tests. This small same-host restore does not establish
+a recovery time for a pilot installation.

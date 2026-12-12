@@ -168,6 +168,8 @@ export function useBoundedPoll<T>(
     }
     if (!paused.value) return
     paused.value = false
+    // An in-flight request from before suspension must not overwrite this fresh sample.
+    generation += 1
     void tick(generation)
   }
 
