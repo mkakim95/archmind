@@ -59,7 +59,7 @@ public final class HelmValuesAnalyzer implements DeploymentAnalyzer {
                 matcher.appendTail(text);
                 if (text.indexOf("{{") >= 0) return Result.incomplete("UNSUPPORTED_TEMPLATE");
                 var parsed = Manifest.parse(file, text.toString(), capability());
-                for (var doc : parsed) validateTokens(doc, tokens);
+                for (var doc : parsed) validateTokens(doc, tokens, false, false);
                 docs.addAll(parsed);
             }
             return KubernetesAnalyzer.extract(s, docs, tokens);
@@ -68,12 +68,16 @@ public final class HelmValuesAnalyzer implements DeploymentAnalyzer {
         }
     }
 
-    private static void validateTokens(Manifest node, Map<String, Manifest> tokens) {
-        if (node.text() != null && node.text().contains("archmindlookup") && !tokens.containsKey(node.text())) throw new IllegalArgumentException();
-        if (node.fields().keySet().stream().anyMatch(k -> k.contains("archmindlookup")))
-            throw new IllegalArgumentException();
-        node.items().forEach(n -> validateTokens(n, tokens));
-        node.fields().values().forEach(n -> validateTokens(n, tokens));
+    private static void validateTokens(Manifest node, Map<String, Manifest> tokens, boolean literal, boolean data) {
+        if (node.text() != null && node.text().contains("archmindlookup")
+                && (!literal || !tokens.containsKey(node.text()))) throw new IllegalArgumentException();
+        node.items().forEach(n -> validateTokens(n, tokens, false, false));
+        node.fields().forEach((key, child) -> {
+            if (key.contains("archmindlookup")) throw new IllegalArgumentException();
+            boolean envLiteral = key.equals("value") && node.text("name") != null;
+            boolean configData = key.equals("data") && "ConfigMap".equals(node.text("kind"));
+            validateTokens(child, tokens, data || envLiteral, configData);
+        });
     }
 
     private Manifest document(IndexingFileInput file) {

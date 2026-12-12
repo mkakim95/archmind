@@ -23,4 +23,12 @@ class HelmValuesAnalyzerTest {
             }
         }
     }
+
+    @Test void lookupInEnvironmentNameCannotPermitFallback() throws Exception {
+        var result = new HelmValuesAnalyzer().read(binding("helm"), List.of(file("Chart.yaml", "name: chart"),
+                file("values.yaml", "base: URL"), file("a.yaml", "base: OTHER"), file("b.yaml", "base: TEST"),
+                file("templates/app.yaml", workload().replace("RESOURCE_BASE_URL", "{{ .Values.base }}"))));
+        assertThat(result.declarations()).isEmpty();
+        assertThat(result.diagnostics()).isNotEmpty();
+    }
 }

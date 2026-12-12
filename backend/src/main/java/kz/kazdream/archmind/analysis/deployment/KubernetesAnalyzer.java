@@ -60,13 +60,14 @@ public final class KubernetesAnalyzer implements DeploymentAnalyzer {
             var map = config(local, source.text("configMapRef", "name"));
             if (map == null || source.at("secretRef") != null) return Result.incomplete("UNKNOWN_ENV_FROM");
             String prefix = Objects.requireNonNullElse(source.text("prefix"), "");
-            map.fields().forEach((key, value) -> add(out, prefix + key, source, value, values));
+            map.fields().forEach((key, value) -> add(out, prefix + key, source, ConfigurationSecurity.secretKey(key) ? null : value, values));
         }
         for (var env : container.list("env")) {
             var ref = env.at("valueFrom", "configMapKeyRef");
             var data = ref == null ? null : config(local, ref.text("name"));
             var value = env.at("valueFrom") == null ? env.at("value")
-                    : data == null || env.at("valueFrom").fields().size() != 1 ? null : data.at(ref.text("key"));
+                    : data == null || env.at("valueFrom").fields().size() != 1
+                    || ConfigurationSecurity.secretKey(ref.text("key")) ? null : data.at(ref.text("key"));
             add(out, env.text("name"), ref == null ? env : ref, value, values);
         }
         if (s.service() != null) {
@@ -85,7 +86,12 @@ public final class KubernetesAnalyzer implements DeploymentAnalyzer {
             for (var port : spec.list("ports")) {
                 var targets = container.list("ports").stream().filter(p -> p.text("name") != null
                         && p.text("name").equals(port.text("targetPort"))).toList();
-                if (targets.size() != 1 || port.text("port") == null || !port.text("port").matches("[0-9]{1,5}"))
+                long podMatches = pod.at("spec").list("containers").stream().flatMap(c -> c.list("ports").stream())
+                        .filter(p -> Objects.equals(p.text("name"), port.text("targetPort"))).count();
+                if (targets.size() != 1 || podMatches != 1
+                        || !Objects.requireNonNullElse(port.text("protocol"), "TCP").equals(
+                                Objects.requireNonNullElse(targets.getFirst().text("protocol"), "TCP"))
+                        || port.text("port") == null || !port.text("port").matches("[0-9]{1,5}"))
                     return Result.incomplete("PORT_NOT_UNIQUE");
                 for (var origin : List.of(selector, pod.at("metadata", "labels"), port, targets.getFirst()))
                     out.add(new AnalysisContribution("service-port", s.service(), port.text("port"), origin.origin()));
