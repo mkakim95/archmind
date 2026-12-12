@@ -18,8 +18,9 @@ This repository implements implementation steps 0 through 11:
 - authenticated GitLab, GitHub, and Gitea push ingress behind one provider-neutral source
   boundary, catalog-aware change events, validated project/branch access, typed
   commit diffs, commit-pinned file reads, and immutable source links;
-- durable, idempotent incremental and manual-full indexing jobs, a lease-aware
-  single worker, atomic file/fact/chunk replacement, and pending embedding work.
+- durable, idempotent incremental and manual-full indexing jobs, bounded
+  parallel workers with branch leases, atomic file/fact/chunk replacement,
+  and pending embedding work.
 - AST-based Spring MVC and outbound HTTP analysis, OpenAPI ingestion, and a
   post-index, order-independent cross-service architecture projection.
 - evidence-backed Kafka, JPA, JDBC, PostgreSQL, ClickHouse, and secret-safe
@@ -781,8 +782,15 @@ deliveries, so use manual reindexing there.
 
 ## Incremental indexing
 
-One in-process worker claims at most one durable job at a time. An incremental
-job uses a comparison only when the published predecessor and the entire file
+The isolated company pilot covers **Gitea and GitLab only**. Keep
+`ARCHMIND_INDEXING_WORKERS=1` for the pilot. Each application instance
+admits one to four indexing attempts at a time. Independent branches can run
+in parallel while jobs on one branch remain ordered. Each API origin has a
+separate request budget shared across workers. See the
+[capacity measurements and rollback steps](docs/operations.md#parallel-indexing-capacity)
+before increasing concurrency.
+
+An incremental job uses a comparison only when the published predecessor and the entire file
 delta are verified. A missing base, incomplete pagination, truncation or
 uncertain analysis inputs trigger a full pass at the same target SHA. Manual
 reindexing pins the provider's current branch head and reconciles missing
@@ -800,7 +808,8 @@ any missing paths can be retired.
 A full pass streams the pinned snapshot twice. First it collects context from
 paths requested by analyzers. Then it processes eligible files. The prefetch
 window bounds concurrent reads. `ARCHMIND_INDEXING_SNAPSHOT_CONTENT_CACHE`
-(default `16MB`) caps text retained between passes. Set it to `0` to disable
+(default `16MB`) limits the text retained between passes. The reader counts
+UTF-16 code units using the configured numeric byte value. Set it to `0` to disable
 the cache. Changes to shared inputs may require reading unchanged consumers
 again at the target SHA. A successful publication retires obsolete paths,
 chunks and vectors and keeps facts supported by other active evidence.
