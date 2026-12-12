@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import kz.kazdream.archmind.indexing.application.IndexPublication;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -48,7 +49,7 @@ import org.springframework.util.unit.DataSize;
 class JdbcIndexingPublicationIT {
     private static final String SHA = "a".repeat(40);
     private static final String PREVIOUS = "b".repeat(40);
-    private static final IndexingProgress FINAL = new IndexingProgress(10, 5, 2, 2, 1, 6, 3, 3);
+    private static final IndexingProgress FINAL = new IndexingProgress(10, 6, 2, 2, 0, 6, 3, 3);
 
     private final DriverManagerDataSource db = new DriverManagerDataSource(System.getenv("FACT_TEST_DB_URL"),
             System.getenv("FACT_TEST_DB_USER"), System.getenv("FACT_TEST_DB_PASSWORD"));
@@ -62,9 +63,10 @@ class JdbcIndexingPublicationIT {
             Duration.ofMinutes(2), Duration.ofSeconds(2), Duration.ofSeconds(30), 5, false,
             DataSize.ofMegabytes(1), 4, null, null, "nomic-embed-text:v1.5");
     private final ServiceCatalogService services = new ServiceCatalogService(
-            catalog, null, null, null, null, null, null, embeddings, Clock.systemUTC());
+            catalog, null, null, null, null, null, null, embeddings, kz.kazdream.archmind.linking.application.port.in.ArchitectureReconciliationRequestPort.noop(),
+                Clock.systemUTC());
     private final IndexingJobLifecycle lifecycle = new IndexingJobLifecycle(
-            jobs, services, ArchitectureReconciliationRequestPort.noop(), settings);
+            jobs, services, ArchitectureReconciliationRequestPort.noop(), org.mockito.Mockito.mock(IndexPublication.class), settings);
     private TransactionStatus transaction;
     private UUID service;
     private Instant now;
@@ -235,7 +237,7 @@ class JdbcIndexingPublicationIT {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void manualRetryUsesTheRebuiltHeadWhenANewerWebhookSuppressedItsPublication(boolean cancel) {
+    void manualRetryUsesPublishedHeadWhenTheQueuedSuccessorFails(boolean cancel) {
         addJob("FULL", "EMBEDDING_PENDING");
         prepareLegacyBranch();
         recovery.quarantine(now);
@@ -249,7 +251,7 @@ class JdbcIndexingPublicationIT {
                 IndexingJobType.INCREMENTAL, IndexingTrigger.WEBHOOK, now, now));
         lifecycle.analysisCompleted(full, FINAL);
         assertThat(head()).isEqualTo(SHA);
-        assertThat(catalog.findById(service).orElseThrow().lastIndexedCommit()).isNull();
+        assertThat(catalog.findById(service).orElseThrow().lastIndexedCommit()).isEqualTo(SHA);
         var descendant = lifecycle.claimNext().orElseThrow();
         assertThat(descendant.targetCommitSha()).isEqualTo(next);
         if (cancel) {

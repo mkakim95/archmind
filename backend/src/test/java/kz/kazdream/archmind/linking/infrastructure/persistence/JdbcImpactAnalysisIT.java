@@ -113,6 +113,11 @@ class JdbcImpactAnalysisIT {
                 publish(jdbc, mapper, projection, source);
                 publish(jdbc, mapper, projection, consumer);
                 var edges = store.edges(scope);
+                Object current = tx.createSavepoint();
+                jdbc.sql("UPDATE service_catalog_entry SET publication_generation=publication_generation+1 WHERE service_id=:id")
+                        .param("id", consumer.serviceId()).update();
+                assertThat(store.edges(scope)).noneMatch(edge -> edge.serviceId().equals(consumer.serviceId()));
+                tx.rollbackToSavepoint(current);
                 var subscription = edges.stream().filter(e -> e.interactionType().equals("CONSUMES_EVENT")).findFirst().orElseThrow();
                 var topic = store.resource(subscription.resourceId(), scope).orElseThrow();
                 assertThat(topic.displayName()).isEqualTo("resource.changed");

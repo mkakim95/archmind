@@ -15,6 +15,7 @@ import kz.kazdream.archmind.chat.application.GroundingContextAssembler.Grounding
 import kz.kazdream.archmind.chat.application.port.in.GroundedChatUseCase;
 import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore.Citation;
 import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore;
+import kz.kazdream.archmind.chat.application.port.out.ChatPublicationLookup;
 import kz.kazdream.archmind.chat.application.port.out.RefusalContextLookup;
 import kz.kazdream.archmind.chat.application.port.out.RefusalContextLookup.Candidate;
 import kz.kazdream.archmind.chat.domain.RefusalDiagnostics;
@@ -63,6 +64,7 @@ public class GroundedChatService implements GroundedChatUseCase {
     private final GroundingContextAssembler contextAssembler;
     private final GroundedAnswerComposer answerComposer;
     private final Clock clock;
+    private final ChatPublicationLookup publications;
 
     @Autowired
     public GroundedChatService(
@@ -75,7 +77,9 @@ public class GroundedChatService implements GroundedChatUseCase {
             GroundingContextAssembler contextAssembler,
             GroundedAnswerComposer answerComposer,
             RefusalContextLookup refusalContext,
-            Clock clock) {
+            Clock clock,
+            ChatPublicationLookup publications) {
+        this.publications = publications;
         this.refusalContext = refusalContext;
         this.retrieval = retrieval;
         this.catalog = catalog;
@@ -93,6 +97,7 @@ public class GroundedChatService implements GroundedChatUseCase {
         Map<UUID, String> selectedServices = validateServices(command.serviceIds());
         var turn = history.start(
                 command.sessionId(), command.question(), command.serviceIds(), clock.instant());
+        var revisions = publications.revisions(command.serviceIds());
         HybridRetrievalResponse retrieved = retrieval.retrieve(new RetrievalRequest(
                 command.question(),
                 command.serviceIds(),
@@ -131,6 +136,15 @@ public class GroundedChatService implements GroundedChatUseCase {
         RefusalDiagnostics diagnostics = status == ChatAnswerStatus.INSUFFICIENT_DATA
                 ? diagnostics(command.serviceIds(), retrieved, unavailableFlow, allGrounded.isEmpty())
                 : null;
+        // The model runs outside a transaction. Keep the immutable retrieved citations, but
+        // never attach a diagram or diagnostic observations from a newer publication.
+        if ((diagram != null || diagnostics != null) && !revisions.equals(publications.revisions(command.serviceIds()))) {
+            diagram = null;
+            if (diagnostics != null) {
+                diagnostics = new RefusalDiagnostics(diagnostics.reason(), diagnostics.selectedServiceCount(),
+                        diagnostics.minimumConfidence(), List.of(), List.of());
+            }
+        }
         UUID assistantMessageId = history.appendAssistant(
                 turn,
                 answer.text(),

@@ -26,6 +26,12 @@ public interface ServiceCatalogRepository {
             String commitSha,
             java.time.Instant recordedAt);
 
+    record Attempt(String status, String commit) {}
+
+    Optional<UUID> publishedCommitId(UUID serviceId);
+
+    Optional<Attempt> latestAttempt(UUID serviceId);
+
     Optional<CatalogServiceConfiguration> findById(UUID serviceId);
 
     List<CatalogServiceConfiguration> findAll();

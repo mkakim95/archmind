@@ -45,7 +45,8 @@ final class HybridRetrievalServiceTestBuilder {
                 embeddingProperties,
                 RetrievalIntentRegistry.defaults(),
                 projectionFacts,
-                paths);
+                paths,
+                new RetrievalSnapshot());
     }
 
     private static ProjectionFactQueryPort projectionNotBuilt() {

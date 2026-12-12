@@ -79,6 +79,8 @@ export interface EmbeddingCoverage {
 }
 
 export interface ServiceIndexingStatus {
+  latestAttemptStatus?: IndexingJobStatus | null
+  latestAttemptCommit?: string | null
   embeddingCoverage: EmbeddingCoverage
   serviceId: string
   active: boolean

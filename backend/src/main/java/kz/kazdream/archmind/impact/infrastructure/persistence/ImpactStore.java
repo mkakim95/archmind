@@ -213,7 +213,7 @@ public class ImpactStore implements ImpactReadPort {
                     FROM files GROUP BY service_id
                 )
                 SELECT jsonb_build_array(s.id,s.display_name,s.status,c.indexed_branch_id,c.last_indexed_commit,c.last_indexing_status,
-                        p.display_name,p.remote_uri,p.provider,f.status,f.indexed_commit_id,f.projection_content_hash,
+                        c.publication_generation,p.display_name,p.remote_uri,p.provider,f.status,f.indexed_commit_id,f.projection_content_hash,
                         f.completed_generation,f.requested_generation,contract.analysis_contract_version,contract.resolver_set_version,
                         files.file_count,files.file_version)::text AS version
                 FROM registered_service s JOIN service_catalog_entry c ON c.service_id=s.id

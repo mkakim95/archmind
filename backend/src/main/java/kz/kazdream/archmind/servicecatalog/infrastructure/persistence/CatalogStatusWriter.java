@@ -36,10 +36,18 @@ final class CatalogStatusWriter {
                               AND indexed.service_id = :serviceId
                               AND indexed.branch_id = :branchId
                               AND indexed.commit_sha = :commitSha
+                              AND (:status <> 'SUCCEEDED' OR (
+                                  job.status = 'COMPLETED' AND indexed.status = 'SUCCEEDED'
+                                  AND EXISTS (SELECT 1 FROM repository_branch b
+                                              WHERE b.id = indexed.branch_id AND b.head_commit_sha = :commitSha
+                                                AND b.status = 'ACTIVE')
+                                  AND EXISTS (SELECT 1 FROM registered_service s
+                                              WHERE s.id = indexed.service_id AND s.status = 'ACTIVE')
+                              ))
                         ), target AS (
                             SELECT candidate.*
                             FROM candidate
-                            WHERE NOT EXISTS (
+                            WHERE :status = 'SUCCEEDED' OR NOT EXISTS (
                                 SELECT 1
                                 FROM indexing_job newer
                                 JOIN indexed_commit newer_commit
@@ -95,11 +103,14 @@ final class CatalogStatusWriter {
                                 ELSE catalog.last_indexed_commit
                             END,
                             last_indexing_status = :status,
+                            publication_generation = catalog.publication_generation
+                                + CASE WHEN :status = 'SUCCEEDED' THEN 1 ELSE 0 END,
                             updated_at = :recordedAt
                         FROM target
                         WHERE catalog.service_id = target.service_id
                           AND catalog.repository_id = target.repository_id
                           AND catalog.indexed_branch_id = target.branch_id
+                          AND (catalog.last_indexed_commit IS NULL OR :status = 'SUCCEEDED')
                         """)
                 .param("jobId", jobId)
                 .param("serviceId", serviceId)

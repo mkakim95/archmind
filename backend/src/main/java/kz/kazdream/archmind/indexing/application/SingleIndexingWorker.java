@@ -17,7 +17,9 @@ import kz.kazdream.archmind.source.domain.SourceDeliveryContext;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingAnalysisContextStore;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingFileStore;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingJobRepository;
-import kz.kazdream.archmind.indexing.application.port.out.IndexingTechnologySummaryStore;
+import kz.kazdream.archmind.indexing.application.port.out.IndexStage;
+import kz.kazdream.archmind.indexing.domain.analysis.StagedReplacement;
+import tools.jackson.databind.ObjectMapper;
 import kz.kazdream.archmind.indexing.application.port.out.RepositoryContextCollector;
 import kz.kazdream.archmind.indexing.domain.IndexingFailure;
 import kz.kazdream.archmind.indexing.domain.IndexingJob;
@@ -43,7 +45,8 @@ public class SingleIndexingWorker {
     private final IndexingJobRepository jobs;
     private final IndexingFileStore files;
     private final IndexingAnalysisContextStore analysisContexts;
-    private final IndexingTechnologySummaryStore technologySummaries;
+    private final IndexStage stage;
+    private final ObjectMapper mapper;
     private final SourceChangeDataPort changes;
     private final SourceSnapshotDataPort snapshots;
     private final AnalyzerPipeline analyzers;
@@ -59,7 +62,8 @@ public class SingleIndexingWorker {
             IndexingJobRepository jobs,
             IndexingFileStore files,
             IndexingAnalysisContextStore analysisContexts,
-            IndexingTechnologySummaryStore technologySummaries,
+            IndexStage stage,
+            ObjectMapper mapper,
             SourceChangeDataPort changes,
             SourceSnapshotDataPort snapshots,
             AnalyzerPipeline analyzers,
@@ -70,7 +74,8 @@ public class SingleIndexingWorker {
                 jobs,
                 files,
                 analysisContexts,
-                technologySummaries,
+                stage,
+                mapper,
                 changes,
                 snapshots,
                 analyzers,
@@ -84,7 +89,8 @@ public class SingleIndexingWorker {
             IndexingJobRepository jobs,
             IndexingFileStore files,
             IndexingAnalysisContextStore analysisContexts,
-            IndexingTechnologySummaryStore technologySummaries,
+            IndexStage stage,
+            ObjectMapper mapper,
             SourceChangeDataPort changes,
             SourceSnapshotDataPort snapshots,
             AnalyzerPipeline analyzers,
@@ -95,7 +101,8 @@ public class SingleIndexingWorker {
         this.jobs = jobs;
         this.files = files;
         this.analysisContexts = analysisContexts;
-        this.technologySummaries = technologySummaries;
+        this.stage = stage;
+        this.mapper = mapper;
         this.changes = changes;
         this.snapshots = snapshots;
         this.analyzers = analyzers;
@@ -131,7 +138,6 @@ public class SingleIndexingWorker {
     private void execute(IndexingJob job) {
         IndexingProgressTracker progress = new IndexingProgressTracker(
                 jobs, job.id(), job.claimToken(), clock, properties.heartbeatInterval());
-        boolean unsupportedFactsCleanupAttempted = false;
         LOGGER.info(
                 "Indexing job started service={} job={} branch={} commit={} type={} attempt={}",
                 job.serviceId(), job.id(), job.branch(), job.targetCommitSha(), job.type(), job.attemptCount());
@@ -141,30 +147,20 @@ public class SingleIndexingWorker {
             } else {
                 processFull(job, progress);
             }
-            technologySummaries.recordTechnologySummary(job, clock.instant());
-            unsupportedFactsCleanupAttempted = true;
-            files.removeUnsupportedFacts(job.serviceId());
+            if (progress.current().failedFiles() > 0) {
+                throw new IndexingFileFailureLimitException("incomplete analysis of changed files", null);
+            }
             lifecycle.analysisCompleted(job, progress.current());
         } catch (IndexingCancelledException cancelled) {
-            // What the run already wrote stays in the index. It is a partial commit, which is why
-            // the commit is retired rather than advanced to the branch frontier.
             lifecycle.cancelled(job, progress.current());
         } catch (RuntimeException failure) {
-            if (!unsupportedFactsCleanupAttempted) {
-                failure = removeUnsupportedFactsAfterFailure(job, failure);
-            }
             handleFailure(job, progress.current(), failure);
         }
     }
 
-    private RuntimeException removeUnsupportedFactsAfterFailure(
-            IndexingJob job, RuntimeException indexingFailure) {
-        try {
-            files.removeUnsupportedFacts(job.serviceId());
-            return indexingFailure;
-        } catch (RuntimeException cleanupFailure) {
-            cleanupFailure.addSuppressed(indexingFailure);
-            return cleanupFailure;
+    private void stageDelete(IndexingJob job, String path) {
+        if (!stage.tryDelete(job.id(), job.claimToken(), path)) {
+            throw new IndexingCancelledException("claim no longer accepts staged changes");
         }
     }
 
@@ -236,7 +232,7 @@ public class SingleIndexingWorker {
             var change = changedFile.change();
             try {
                 if (change.type() == SourceChangeType.DELETED) {
-                    files.deletePath(job.serviceId(), job.repositoryId(), change.oldPath(), clock.instant());
+                    stageDelete(job, change.oldPath());
                     progress.advance(IndexingProgress::deleted);
                 } else if (!fileFilter.accepts(change.newPath()) || !fileFilter.acceptsSize(changedFile.content())) {
                     dropExcluded(job, progress, change.oldPath(), change.newPath());
@@ -305,7 +301,7 @@ public class SingleIndexingWorker {
         analyzeSnapshotFiles(job, progress, snapshot, paths, context);
         for (String path : obsolete) {
             try {
-                files.deletePath(job.serviceId(), job.repositoryId(), path, clock.instant());
+                stageDelete(job, path);
                 progress.advance(IndexingProgress::deleted);
             } catch (RuntimeException failure) {
                 isolateFileFailure(job, progress, path, failure);
@@ -330,27 +326,10 @@ public class SingleIndexingWorker {
         });
     }
 
-    /**
-     * Feeds one file to the repository-wide context collector.
-     *
-     * <p>A collector that cannot read one file leaves the context slightly poorer, which the
-     * analysis pass reports per file if it matters. It is not a reason to cancel the run, and it is
-     * not counted either: the progress counters describe the analysis pass, where this file is
-     * still to be visited.
-     */
     private void collectContext(
             IndexingJob job, RepositoryContextCollector collector, String path, String content) {
-        try {
-            if (fileFilter.acceptsSize(content)) {
-                collector.add(input(job, path, content));
-            }
-        } catch (RuntimeException failure) {
-            if (retryable(failure)) {
-                throw failure;
-            }
-            LOGGER.warn(
-                    "Indexing context file skipped service={} job={} path={} failure={} detail={}",
-                    job.serviceId(), job.id(), path, sanitizedSummary(failure), detail(failure));
+        if (fileFilter.acceptsSize(content)) {
+            collector.add(input(job, path, content));
         }
     }
 
@@ -364,23 +343,15 @@ public class SingleIndexingWorker {
      */
     private void dropExcluded(
             IndexingJob job, IndexingProgressTracker progress, String oldPath, String newPath) {
-        boolean removed = files.deletePath(job.serviceId(), job.repositoryId(), newPath, clock.instant());
+        stageDelete(job, newPath);
         if (!oldPath.equals(newPath)) {
-            removed |= files.deletePath(job.serviceId(), job.repositoryId(), oldPath, clock.instant());
+            stageDelete(job, oldPath);
         }
         progress.exclude(1);
-        progress.advance(removed ? IndexingProgress::deleted : IndexingProgress::skipped);
+        progress.advance(IndexingProgress::deleted);
     }
 
-    /**
-     * Absorbs the failure of a single file so it cannot cancel the whole run.
-     *
-     * <p>A retryable failure is about the provider or the database rather than the file, so it is
-     * rethrown and the job is retried as a whole. A permanent one is the file's own — unusual
-     * syntax, content an analyzer cannot make sense of — and only that file is lost. The run gives
-     * up once such failures pass the configured tolerance, which is what tells a broken analyzer
-     * apart from an awkward file.
-     */
+    /** Tolerance controls how many diagnostics we collect before aborting. No partial run publishes. */
     private void isolateFileFailure(
             IndexingJob job, IndexingProgressTracker progress, String path, RuntimeException failure) {
         // A cancellation reaches this method through the same per-file catch as a parser error, but
@@ -420,27 +391,21 @@ public class SingleIndexingWorker {
             RepositoryAnalysisContext context) {
         String parserVersion = combinedParserVersion(input, context);
         var current = files.findCurrent(job.repositoryId(), input.path()).orElse(null);
-        if (current != null
+        // A rename source may itself be another rename's destination. Always stage destinations
+        // in this case, even when their content is identical to the current file.
+        if (pathToRemove != null && !pathToRemove.equals(input.path())) {
+            stageDelete(job, pathToRemove);
+        } else if (current != null
                 && !job.requiresFullRefresh()
                 && current.contentHash().equals(input.contentHash())
                 && parserVersion.equals(current.parserVersion())) {
-            if (pathToRemove != null && !pathToRemove.equals(input.path())) {
-                files.deletePath(job.serviceId(), job.repositoryId(), pathToRemove, clock.instant());
-            }
             return false;
         }
-        var analysis = analyzers.analyze(input, context);
-        var technologyDetection = technologies.detect(input);
-        files.replace(
-                job,
-                input,
-                current,
-                pathToRemove,
-                parserVersion,
-                analysis,
-                technologyDetection,
-                properties.embeddingModelIdentifier(),
-                clock.instant());
+        var payload = StagedReplacement.of(input, parserVersion, analyzers.analyze(input, context),
+                technologies.detect(input));
+        if (!stage.tryReplace(job.id(), job.claimToken(), input.path(), mapper.writeValueAsString(payload))) {
+            throw new IndexingCancelledException("claim no longer accepts staged changes");
+        }
         return true;
     }
 

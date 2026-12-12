@@ -14,6 +14,8 @@ public record ServiceIndexingStatusView(
         String buildTool,
         String lastIndexedCommit,
         String lastIndexingStatus,
+        String latestAttemptStatus,
+        String latestAttemptCommit,
         String architectureProjectionStatus,
         String architectureProjectionCommit,
         EmbeddingCoverageStore.Coverage embeddingCoverage,

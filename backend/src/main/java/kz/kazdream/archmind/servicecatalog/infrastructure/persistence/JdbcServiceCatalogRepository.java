@@ -66,6 +66,23 @@ public class JdbcServiceCatalogRepository implements ServiceCatalogRepository {
     }
 
     @Override
+    public Optional<UUID> publishedCommitId(UUID serviceId) {
+        return jdbc.sql("SELECT indexed_commit_id FROM published_service_revision WHERE service_id = :id")
+                .param("id", serviceId).query(UUID.class).optional();
+    }
+
+    @Override
+    public Optional<Attempt> latestAttempt(UUID serviceId) {
+        return jdbc.sql("""
+                SELECT j.status, i.commit_sha FROM service_catalog_entry c
+                JOIN indexed_commit i ON i.branch_id = c.indexed_branch_id
+                JOIN indexing_job j ON j.indexed_commit_id = i.id
+                WHERE c.service_id = :id AND j.status <> 'SUPERSEDED'
+                ORDER BY j.created_at DESC, j.id DESC LIMIT 1
+                """).param("id", serviceId).query((rs, row) -> new Attempt(rs.getString(1), rs.getString(2))).optional();
+    }
+
+    @Override
     public CatalogServiceConfiguration create(CatalogServiceConfiguration configuration) {
         try {
             sourceWriter.create(configuration);

@@ -6,7 +6,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
-import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -46,7 +45,9 @@ import kz.kazdream.archmind.source.domain.SourceRepositorySnapshot;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingAnalysisContextStore;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingFileStore;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingJobRepository;
-import kz.kazdream.archmind.indexing.application.port.out.IndexingTechnologySummaryStore;
+import kz.kazdream.archmind.indexing.application.port.out.IndexStage;
+import kz.kazdream.archmind.indexing.domain.analysis.StagedReplacement;
+import tools.jackson.databind.ObjectMapper;
 import kz.kazdream.archmind.indexing.application.port.out.RepositoryContextCollector;
 import kz.kazdream.archmind.indexing.domain.IndexingFailure;
 import kz.kazdream.archmind.indexing.domain.IndexingJob;
@@ -63,7 +64,6 @@ import kz.kazdream.archmind.llm.EmbeddingProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InOrder;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.util.unit.DataSize;
 
@@ -77,7 +77,8 @@ class SingleIndexingWorkerTest {
     private IndexingJobRepository jobs;
     private IndexingFileStore files;
     private IndexingAnalysisContextStore analysisContexts;
-    private IndexingTechnologySummaryStore technologySummaries;
+    private IndexStage stage;
+    private final ObjectMapper mapper = new ObjectMapper();
     private SourceChangeDataPort changes;
     private SourceSnapshotDataPort snapshots;
     private AnalyzerPipeline analyzers;
@@ -91,7 +92,9 @@ class SingleIndexingWorkerTest {
         jobs = mock(IndexingJobRepository.class);
         files = mock(IndexingFileStore.class);
         analysisContexts = mock(IndexingAnalysisContextStore.class);
-        technologySummaries = mock(IndexingTechnologySummaryStore.class);
+        stage = mock(IndexStage.class);
+        when(stage.tryDelete(any(), any(), anyString())).thenReturn(true);
+        when(stage.tryReplace(any(), any(), anyString(), anyString())).thenReturn(true);
         changes = mock(SourceChangeDataPort.class);
         snapshots = mock(SourceSnapshotDataPort.class);
         analyzers = mock(AnalyzerPipeline.class);
@@ -134,7 +137,8 @@ class SingleIndexingWorkerTest {
                 jobs,
                 files,
                 analysisContexts,
-                technologySummaries,
+                stage,
+                mapper,
                 changes,
                 snapshots,
                 analyzers,
@@ -177,18 +181,12 @@ class SingleIndexingWorkerTest {
         assertThat(worker.runOne()).isTrue();
 
         verify(analyzers, org.mockito.Mockito.times(2)).analyze(any(), any());
-        verify(files).deletePath(job.serviceId(), job.repositoryId(), "src/Old.java", NOW);
-        verify(files).replace(
-                eq(job), any(), any(), eq("src/A.java"), eq("pipeline@1;technology=unsupported"),
-                eq(FileAnalysisResult.empty()), any(FileTechnologyDetection.class),
-                eq(EmbeddingProperties.APPROVED_MODEL), eq(NOW));
-        verify(technologySummaries).recordTechnologySummary(job, NOW);
-        verify(files, times(1)).removeUnsupportedFacts(job.serviceId());
-        InOrder completion = inOrder(technologySummaries, files, lifecycle);
-        completion.verify(technologySummaries).recordTechnologySummary(job, NOW);
-        completion.verify(files).removeUnsupportedFacts(job.serviceId());
+        verify(stage).tryDelete(job.id(), job.claimToken(), "src/Old.java");
+        verify(stage).tryDelete(job.id(), job.claimToken(), "src/A.java");
+        verify(stage).tryReplace(eq(job.id()), eq(job.claimToken()), eq("src/B.java"), anyString());
+        verify(files, never()).removeUnsupportedFacts(any());
         ArgumentCaptor<IndexingProgress> progress = ArgumentCaptor.forClass(IndexingProgress.class);
-        completion.verify(lifecycle).analysisCompleted(eq(job), progress.capture());
+        verify(lifecycle).analysisCompleted(eq(job), progress.capture());
         assertThat(progress.getValue())
                 .isEqualTo(new IndexingProgress(4, 2, 1, 1, 0));
         verify(snapshots, never()).load(any(), anyString());
@@ -225,15 +223,15 @@ class SingleIndexingWorkerTest {
                 .toList());
         when(files.findCurrent(any(), anyString())).thenAnswer(call ->
                 Optional.ofNullable(current.get(call.getArgument(1))));
-        when(files.replace(any(), any(), any(), any(), anyString(), any(), any(), anyString(), any()))
-                .thenAnswer(call -> {
-                    IndexingFileInput input = call.getArgument(1);
-                    current.put(input.path(), new IndexingFileStore.CurrentFile(
-                            UUID.randomUUID(), input.contentHash(), call.getArgument(4)));
-                    active.put(input.path(), call.getArgument(5));
-                    evidenceCommits.put(input.path(), input.commitSha());
-                    return new IndexingFileStore.FileReplacement(current.get(input.path()).id(), 0);
-                });
+        when(stage.tryReplace(any(), any(), anyString(), anyString())).thenAnswer(call -> {
+            var payload = mapper.readValue((String) call.getArgument(3), StagedReplacement.class);
+            var input = payload.file();
+            current.put(input.path(), new IndexingFileStore.CurrentFile(
+                    UUID.randomUUID(), input.contentHash(), payload.parserVersion()));
+            active.put(input.path(), payload.analysis());
+            evidenceCommits.put(input.path(), input.commitSha());
+            return true;
+        });
         String oversizedExpansion = "update:\n  oneOf:\n" + "    - {name: Alternative}\n".repeat(4097);
         when(snapshots.load(any(), eq(full.targetCommitSha()))).thenReturn(SourceRepositorySnapshot.streamed(
                 new SourceCommit(full.targetCommitSha(), NOW, NOW), List.of("contract.yml", "messages.yaml"),
@@ -273,7 +271,7 @@ class SingleIndexingWorkerTest {
         assertThat(active.get("messages.yaml").nodes()).isNotEmpty().allMatch(node ->
                 node.stableKey().equals(changedKey) && node.evidence().startLine() == 1);
         worker.runOne();
-        verify(files).deletePath(removal.serviceId(), removal.repositoryId(), "messages.yaml", NOW);
+        verify(stage).tryDelete(removal.id(), removal.claimToken(), "messages.yaml");
         assertThat(active.get("contract.yml").nodes()).isNotEmpty().allMatch(node ->
                 !node.stableKey().equals(changedKey) && node.attributesJson().contains("\"messageName\":null"));
     }
@@ -324,10 +322,9 @@ class SingleIndexingWorkerTest {
         worker.runOne();
 
         verify(analyzers).analyze(any(), eq(persistedContext));
-        verify(files).replace(
-                eq(job), any(), any(), eq(null), eq("pipeline@2;technology=unsupported"),
-                eq(FileAnalysisResult.empty()), any(FileTechnologyDetection.class),
-                eq(EmbeddingProperties.APPROVED_MODEL), eq(NOW));
+        verify(stage).tryReplace(eq(job.id()), eq(job.claimToken()), eq("src/App.java"),
+                argThat(json -> mapper.readValue(json, StagedReplacement.class).parserVersion()
+                        .equals("pipeline@2;technology=unsupported")));
     }
 
     @Test
@@ -370,7 +367,7 @@ class SingleIndexingWorkerTest {
 
         verify(changes, never()).load(any());
         verify(analyzers, org.mockito.Mockito.times(1)).analyze(any(), any());
-        verify(files).deletePath(job.serviceId(), job.repositoryId(), "src/Drift.java", NOW);
+        verify(stage).tryDelete(job.id(), job.claimToken(), "src/Drift.java");
         ArgumentCaptor<IndexingProgress> progress = ArgumentCaptor.forClass(IndexingProgress.class);
         verify(lifecycle).analysisCompleted(eq(job), progress.capture());
         assertThat(progress.getValue()).isEqualTo(new IndexingProgress(3, 1, 1, 1, 0));
@@ -589,7 +586,7 @@ class SingleIndexingWorkerTest {
         // embedding, and what an earlier run had indexed is reconciled away as drift.
         assertThat(reads).containsOnlyKeys("src/App.java");
         verify(analyzers, times(1)).analyze(any(), any());
-        verify(files).deletePath(job.serviceId(), job.repositoryId(), "web/package-lock.json", NOW);
+        verify(stage).tryDelete(job.id(), job.claimToken(), "web/package-lock.json");
         // Four of the five paths never reach the index, and the job says so: without that count
         // an index this much smaller than its repository has nothing to explain it.
         verify(lifecycle).analysisCompleted(job, new IndexingProgress(2, 1, 0, 1, 0, 4, 0, 0));
@@ -604,7 +601,6 @@ class SingleIndexingWorkerTest {
                 "src/Generated.java", "// generated\n".repeat(200))));
         when(files.findActivePaths(job.repositoryId())).thenReturn(List.of());
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
-        when(files.deletePath(any(), any(), anyString(), any())).thenReturn(true);
         when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
         worker = worker(
@@ -617,7 +613,7 @@ class SingleIndexingWorkerTest {
         // The size rule needs the file, so the read still happens; the analysis and the embedding
         // it would have produced do not.
         verify(analyzers, times(1)).analyze(any(), any());
-        verify(files).deletePath(job.serviceId(), job.repositoryId(), "src/Generated.java", NOW);
+        verify(stage).tryDelete(job.id(), job.claimToken(), "src/Generated.java");
         verify(lifecycle).analysisCompleted(job, new IndexingProgress(2, 1, 0, 1, 0, 1, 0, 0));
     }
 
@@ -642,7 +638,7 @@ class SingleIndexingWorkerTest {
     }
 
     @Test
-    void isolatesAPermanentSingleFileFailureAndStillFinishesTheRepository() {
+    void collectsDiagnosticsWithinToleranceButRejectsIncompleteAnalysis() {
         IndexingJob job = job(IndexingJobType.FULL);
         when(lifecycle.claimNext()).thenReturn(Optional.of(job));
         when(snapshots.load(job.repository(), AFTER)).thenReturn(snapshot(Map.of(
@@ -666,10 +662,8 @@ class SingleIndexingWorkerTest {
 
         assertThat(worker.runOne()).isTrue();
 
-        // One file an analyzer cannot make sense of loses that file, not the repository, and the
-        // failure counter now reports what the progress model always allowed for.
-        verify(lifecycle).analysisCompleted(job, new IndexingProgress(3, 2, 0, 0, 1));
-        verify(lifecycle, never()).failed(any(), any(), any());
+        verify(lifecycle).failed(eq(job), eq(new IndexingProgress(3, 2, 0, 0, 1)), any());
+        verify(lifecycle, never()).analysisCompleted(any(), any());
         verify(lifecycle, never()).retryable(any(), any(), any(), any());
     }
 
@@ -748,7 +742,6 @@ class SingleIndexingWorkerTest {
                                 "web/package-lock.json",
                                 "{\"lockfileVersion\":3}"))));
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
-        when(files.deletePath(any(), any(), anyString(), any())).thenReturn(true);
         when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
         worker = worker(
@@ -760,10 +753,8 @@ class SingleIndexingWorkerTest {
         assertThat(worker.runOne()).isTrue();
 
         verify(analyzers, times(1)).analyze(any(), any());
-        verify(files, never()).replace(
-                any(), argThat(file -> file.path().equals("web/package-lock.json")), any(), any(),
-                anyString(), any(), any(FileTechnologyDetection.class), anyString(), any());
-        verify(files).deletePath(job.serviceId(), job.repositoryId(), "web/package-lock.json", NOW);
+        verify(stage, never()).tryReplace(any(), any(), eq("web/package-lock.json"), anyString());
+        verify(stage).tryDelete(job.id(), job.claimToken(), "web/package-lock.json");
         verify(lifecycle).analysisCompleted(job, new IndexingProgress(2, 1, 0, 1, 0, 1, 0, 0));
     }
 
@@ -825,12 +816,7 @@ class SingleIndexingWorkerTest {
         when(files.findCurrent(job.repositoryId(), "src/App.java")).thenReturn(Optional.empty());
         org.mockito.Mockito.doThrow(new TransientDataAccessResourceException(
                         "connection failed, password=fixture-database-password"))
-                .when(files)
-                .replace(
-                        eq(job), any(), any(), eq(null), eq("pipeline@1;technology=unsupported"),
-                        eq(FileAnalysisResult.empty()),
-                        any(FileTechnologyDetection.class),
-                        eq(EmbeddingProperties.APPROVED_MODEL), eq(NOW));
+                .when(stage).tryReplace(eq(job.id()), eq(job.claimToken()), eq("src/App.java"), anyString());
 
         assertThat(worker.runOne()).isTrue();
 
@@ -840,7 +826,7 @@ class SingleIndexingWorkerTest {
                 eq(new IndexingProgress(1, 0, 0, 0, 1)),
                 eq(NOW.plusSeconds(30)),
                 retried.capture());
-        verify(files, times(1)).removeUnsupportedFacts(job.serviceId());
+        verify(files, never()).removeUnsupportedFacts(job.serviceId());
         assertThat(retried.getValue().summary()).isEqualTo("RETRYABLE_DATABASE_FAILURE");
         assertThat(retried.getValue().detail())
                 .contains("TransientDataAccessResourceException")

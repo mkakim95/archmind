@@ -47,7 +47,7 @@ final class CatalogSourceWriter {
                         JOIN source_repository repository
                           ON repository.id = catalog.repository_id
                         WHERE catalog.service_id = :serviceId
-                        FOR UPDATE OF catalog, registered, repository
+                        FOR NO KEY UPDATE OF catalog, registered, repository
                         """)
                 .param("serviceId", previous.id())
                 .query((resultSet, rowNumber) -> new LockedCatalogSource(
@@ -360,16 +360,17 @@ final class CatalogSourceWriter {
                             provider = :provider,
                             provider_project_id = :providerProjectId,
                             group_id = :groupId,
-                            language = :language,
-                            framework = :framework,
-                            framework_version = :frameworkVersion,
-                            build_tool = :buildTool,
+                            language = CASE WHEN :sourceChanged THEN :language ELSE language END,
+                            framework = CASE WHEN :sourceChanged THEN :framework ELSE framework END,
+                            framework_version = CASE WHEN :sourceChanged THEN :frameworkVersion ELSE framework_version END,
+                            build_tool = CASE WHEN :sourceChanged THEN :buildTool ELSE build_tool END,
+                            publication_generation = publication_generation + CASE WHEN :sourceChanged THEN 1 ELSE 0 END,
                             technology_profile_commit_id = CASE
                                 WHEN :sourceChanged THEN NULL
                                 ELSE technology_profile_commit_id
                             END,
-                            last_indexed_commit = :lastIndexedCommit,
-                            last_indexing_status = :lastIndexingStatus,
+                            last_indexed_commit = CASE WHEN :sourceChanged THEN :lastIndexedCommit ELSE last_indexed_commit END,
+                            last_indexing_status = CASE WHEN :sourceChanged THEN :lastIndexingStatus ELSE last_indexing_status END,
                             updated_at = :updatedAt
                         WHERE service_id = :serviceId
                         """)

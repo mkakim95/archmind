@@ -55,6 +55,7 @@ final class ServiceCatalogServiceTestBuilder {
                 knowledgeSourceLifecycle,
                 projectionReadiness,
                 org.mockito.Mockito.mock(EmbeddingCoverageStore.class),
+                kz.kazdream.archmind.linking.application.port.in.ArchitectureReconciliationRequestPort.noop(),
                 clock);
     }
 

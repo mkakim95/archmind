@@ -37,6 +37,7 @@ public class HybridRetrievalService implements HybridRetrievalUseCase {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(HybridRetrievalService.class);
 
+    private final RetrievalSnapshot snapshot;
     private final RetrievalQueryPort queries;
     private final EmbeddingModelPort embeddingModel;
     private final EmbeddingProperties embeddingProperties;
@@ -51,7 +52,9 @@ public class HybridRetrievalService implements HybridRetrievalUseCase {
             EmbeddingProperties embeddingProperties,
             RetrievalIntentRegistry intents,
             ProjectionFactQueryPort projectionFacts,
-            ArchitecturePathQueryPort paths) {
+            ArchitecturePathQueryPort paths,
+            RetrievalSnapshot snapshot) {
+        this.snapshot = snapshot;
         this.queries = queries;
         this.embeddingModel = embeddingModel;
         this.embeddingProperties = embeddingProperties;
@@ -63,7 +66,31 @@ public class HybridRetrievalService implements HybridRetrievalUseCase {
     @Override
     public HybridRetrievalResponse retrieve(RetrievalRequest request) {
         RetrievalIntent intent = intents.recognize(request.query());
-        if (intent.directFact() != null && intent.directFact().kind() == StructuredFactIntent.Kind.MESSAGE_OPERATION) {
+        if (intent.mode() == RetrievalIntent.Mode.DIRECT_FACT) {
+            var direct = snapshot.read(() -> direct(request, intent));
+            if (direct != null) {
+                return direct;
+            }
+        }
+
+        // Do not hold the database snapshot while asking the model for a query vector.
+        float[] vector = embed(request);
+        return snapshot.read(() -> {
+            if (intent.mode() == RetrievalIntent.Mode.DIRECT_FACT) {
+                // An unqualified inventory can fall back to general search. Recheck that
+                // choice in the same snapshot as the results in case a contract appeared.
+                var direct = direct(request, intent);
+                if (direct != null) {
+                    return direct;
+                }
+                return search(request, intents.recognize(request.query(), StructuredFactIntent.Kind.MESSAGE_OPERATION), vector);
+            }
+            return search(request, intent, vector);
+        });
+    }
+
+    private HybridRetrievalResponse direct(RetrievalRequest request, RetrievalIntent intent) {
+        if (intent.directFact().kind() == StructuredFactIntent.Kind.MESSAGE_OPERATION) {
             var requested = intent.directFact();
             String language = Locale.forLanguageTag(request.responseLocale()).getLanguage();
             var inventory = new StructuredFactIntent(requested.kind(), requested.identifier(),
@@ -95,19 +122,29 @@ public class HybridRetrievalService implements HybridRetrievalUseCase {
             return response(request, exact, true, List.of(), null, null);
         }
 
+        return null;
+    }
+
+    private float[] embed(RetrievalRequest request) {
+        if (!embeddingProperties.enabled()) {
+            return null;
+        }
+        try {
+            return embeddingModel.embed(List.of(request.searchQuery())).getFirst();
+        } catch (EmbeddingModelException exception) {
+            LOGGER.warn("Semantic query embedding unavailable; continuing with database retrieval");
+            return null;
+        }
+    }
+
+    private HybridRetrievalResponse search(RetrievalRequest request, RetrievalIntent intent, float[] vector) {
         int candidateLimit = Math.min(100, Math.max(request.limit() * 3, 20));
         List<RetrievalCandidate> candidates = new ArrayList<>();
         candidates.addAll(queries.findRelations(request.searchQuery(), request.serviceIds(), candidateLimit));
         candidates.addAll(queries.findNodes(request.searchQuery(), request.serviceIds(), candidateLimit));
         candidates.addAll(queries.searchText(request.searchQuery(), request.serviceIds(), candidateLimit));
-        if (embeddingProperties.enabled()) {
-            try {
-                List<float[]> vectors = embeddingModel.embed(List.of(request.searchQuery()));
-                candidates.addAll(queries.searchSemantic(
-                        vectors.getFirst(), request.serviceIds(), candidateLimit));
-            } catch (EmbeddingModelException exception) {
-                LOGGER.warn("Semantic query embedding unavailable; continuing with database retrieval");
-            }
+        if (vector != null) {
+            candidates.addAll(queries.searchSemantic(vector, request.serviceIds(), candidateLimit));
         }
         if (intent.mode() == RetrievalIntent.Mode.FLOW_EXPLANATION) {
             Set<UUID> seedEvidenceIds = candidates.stream()

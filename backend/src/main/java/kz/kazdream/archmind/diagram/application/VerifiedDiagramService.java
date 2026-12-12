@@ -28,8 +28,11 @@ import kz.kazdream.archmind.linking.domain.ProjectionReadResult;
 import kz.kazdream.archmind.source.application.port.in.SourceLinkPort;
 import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogLookup;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class VerifiedDiagramService implements VerifiedDiagramUseCase, LandscapeDiagramUseCase {
 
     private static final Comparator<StoredDiagramRelation> RELATION_ORDER = Comparator

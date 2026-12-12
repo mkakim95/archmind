@@ -35,51 +35,7 @@ final class JdbcIndexingCatalogReconciler {
                             ORDER BY indexed.branch_id, job.created_at DESC, job.id DESC
                         )
                         UPDATE service_catalog_entry catalog
-                        SET language = CASE latest.status
-                                WHEN 'COMPLETED' THEN (
-                                    SELECT property.property_value
-                                    FROM indexed_commit_detected_property property
-                                    WHERE property.indexed_commit_id = latest.indexed_commit_id
-                                      AND property.property_key = 'PRIMARY_LANGUAGE'
-                                )
-                                ELSE catalog.language
-                            END,
-                            framework = CASE latest.status
-                                WHEN 'COMPLETED' THEN (
-                                    SELECT property.property_value
-                                    FROM indexed_commit_detected_property property
-                                    WHERE property.indexed_commit_id = latest.indexed_commit_id
-                                      AND property.property_key = 'PRIMARY_FRAMEWORK'
-                                )
-                                ELSE catalog.framework
-                            END,
-                            framework_version = CASE latest.status
-                                WHEN 'COMPLETED' THEN (
-                                    SELECT property.property_value
-                                    FROM indexed_commit_detected_property property
-                                    WHERE property.indexed_commit_id = latest.indexed_commit_id
-                                      AND property.property_key = 'FRAMEWORK_VERSION'
-                                )
-                                ELSE catalog.framework_version
-                            END,
-                            build_tool = CASE latest.status
-                                WHEN 'COMPLETED' THEN (
-                                    SELECT property.property_value
-                                    FROM indexed_commit_detected_property property
-                                    WHERE property.indexed_commit_id = latest.indexed_commit_id
-                                      AND property.property_key = 'BUILD_TOOL'
-                                )
-                                ELSE catalog.build_tool
-                            END,
-                            technology_profile_commit_id = CASE latest.status
-                                WHEN 'COMPLETED' THEN latest.indexed_commit_id
-                                ELSE catalog.technology_profile_commit_id
-                            END,
-                            last_indexed_commit = CASE latest.status
-                                WHEN 'COMPLETED' THEN latest.commit_sha
-                                ELSE catalog.last_indexed_commit
-                            END,
-                            last_indexing_status = CASE latest.status
+                        SET last_indexing_status = CASE latest.status
                                 WHEN 'RUNNING' THEN 'RUNNING'
                                 WHEN 'COMPLETED' THEN 'SUCCEEDED'
                                 WHEN 'FAILED' THEN 'FAILED'
@@ -87,7 +43,8 @@ final class JdbcIndexingCatalogReconciler {
                             END,
                             updated_at = :at
                         FROM latest
-                        WHERE catalog.indexed_branch_id = latest.branch_id
+                        WHERE catalog.indexed_branch_id = latest.branch_id AND catalog.last_indexed_commit IS NULL
+                          AND latest.status <> 'COMPLETED'
                         """)
                 .param("at", databaseTime(supersededAt))
                 .update();

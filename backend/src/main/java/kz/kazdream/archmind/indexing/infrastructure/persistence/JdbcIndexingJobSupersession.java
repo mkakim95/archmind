@@ -49,7 +49,7 @@ final class JdbcIndexingJobSupersession {
                             completed_at = :at,
                             last_error = 'SUPERSEDED_BY_NEWER_BRANCH_FRONTIER',
                             updated_at = :at
-                        WHERE indexed.id IN (SELECT indexed_commit_id FROM superseded)
+                        WHERE indexed.id IN (SELECT indexed_commit_id FROM superseded) AND indexed.status <> 'SUCCEEDED'
                         """)
                 .param("at", databaseTime(supersededAt))
                 .param("idempotencyKey", idempotencyKey, Types.VARCHAR)
@@ -95,7 +95,7 @@ final class JdbcIndexingJobSupersession {
                             completed_at = :at,
                             last_error = 'SUPERSEDED_BY_FULL_REINDEX',
                             updated_at = :at
-                        WHERE indexed.id IN (SELECT indexed_commit_id FROM superseded)
+                        WHERE indexed.id IN (SELECT indexed_commit_id FROM superseded) AND indexed.status <> 'SUCCEEDED'
                           AND indexed.id <> :fullCommitId
                         """)
                 .param("at", databaseTime(supersededAt))

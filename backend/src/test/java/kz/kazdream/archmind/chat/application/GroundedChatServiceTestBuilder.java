@@ -3,8 +3,10 @@ package kz.kazdream.archmind.chat.application;
 import static org.mockito.Mockito.mock;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.Optional;
 import kz.kazdream.archmind.chat.ChatProperties;
+import kz.kazdream.archmind.chat.application.port.out.ChatPublicationLookup;
 import kz.kazdream.archmind.chat.application.port.out.RefusalContextLookup;
 import kz.kazdream.archmind.chat.application.port.out.ChatHistoryStore;
 import kz.kazdream.archmind.chat.application.port.out.GroundedChatModelPort;
@@ -23,6 +25,7 @@ final class GroundedChatServiceTestBuilder {
     private final ChatProperties properties;
     private VerifiedDiagramUseCase diagrams = command -> Optional.empty();
     private RefusalContextLookup refusalContext = mock(RefusalContextLookup.class);
+    private ChatPublicationLookup publications = ids -> List.of();
     private Clock clock = Clock.systemUTC();
 
     GroundedChatServiceTestBuilder(
@@ -55,6 +58,11 @@ final class GroundedChatServiceTestBuilder {
         return this;
     }
 
+    GroundedChatServiceTestBuilder withPublications(ChatPublicationLookup publications) {
+        this.publications = publications;
+        return this;
+    }
+
     GroundedChatService build() {
         return new GroundedChatService(
                 retrieval,
@@ -66,6 +74,7 @@ final class GroundedChatServiceTestBuilder {
                 new GroundingContextAssembler(properties),
                 new GroundedAnswerComposer(model),
                 refusalContext,
-                clock);
+                clock,
+                publications);
     }
 }

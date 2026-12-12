@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import kz.kazdream.archmind.indexing.application.IndexPublication;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
@@ -61,9 +62,10 @@ class JdbcEmbeddingRecoveryIT {
     private final JdbcIndexingJobRepository jobs = new JdbcIndexingJobRepository(jdbc);
     private final JdbcRetrievalQueryAdapter search = new JdbcRetrievalQueryAdapter(jdbc);
     private final ServiceCatalogService services = new ServiceCatalogService(
-            catalog, null, null, null, null, null, new JdbcProjectionReadinessQueryAdapter(jdbc), store, Clock.systemUTC());
+            catalog, null, null, null, null, null, new JdbcProjectionReadinessQueryAdapter(jdbc), store, kz.kazdream.archmind.linking.application.port.in.ArchitectureReconciliationRequestPort.noop(),
+                Clock.systemUTC());
     private final IndexingJobLifecycle lifecycle = new IndexingJobLifecycle(
-            jobs, services, ArchitectureReconciliationRequestPort.noop(), new IndexingProperties(
+            jobs, services, ArchitectureReconciliationRequestPort.noop(), org.mockito.Mockito.mock(IndexPublication.class), new IndexingProperties(
                     Duration.ofMinutes(2), Duration.ofSeconds(2), Duration.ofSeconds(30), 5, false,
                     DataSize.ofMegabytes(1), 4, null, null, EmbeddingProperties.APPROVED_MODEL));
 

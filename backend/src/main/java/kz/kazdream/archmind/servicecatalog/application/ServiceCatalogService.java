@@ -1,6 +1,7 @@
 package kz.kazdream.archmind.servicecatalog.application;
 
 import java.time.Clock;
+import kz.kazdream.archmind.linking.application.port.in.ArchitectureReconciliationRequestPort;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +46,7 @@ public class ServiceCatalogService
     private final ProjectionReadinessQueryPort projectionReadiness;
     private final EmbeddingCoverageStore embeddings;
     private final Clock clock;
+    private final ArchitectureReconciliationRequestPort reconciliation;
 
     @Autowired
     public ServiceCatalogService(
@@ -56,6 +58,7 @@ public class ServiceCatalogService
             KnowledgeSourceLifecyclePort knowledgeSourceLifecycle,
             ProjectionReadinessQueryPort projectionReadiness,
             EmbeddingCoverageStore embeddings,
+            ArchitectureReconciliationRequestPort reconciliation,
             Clock clock) {
         this.repository = repository;
         this.groups = groups;
@@ -66,6 +69,7 @@ public class ServiceCatalogService
         this.projectionReadiness = projectionReadiness;
         this.embeddings = embeddings;
         this.clock = clock;
+        this.reconciliation = reconciliation;
     }
 
     @Override
@@ -90,7 +94,7 @@ public class ServiceCatalogService
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<ServiceCatalogView> list() {
         Map<UUID, String> groupPaths = groups.findAll().stream()
                 .collect(Collectors.toMap(ServiceGroup::id, ServiceGroup::path));
@@ -110,7 +114,7 @@ public class ServiceCatalogService
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ServiceCatalogView get(UUID serviceId) {
         CatalogServiceConfiguration configuration = required(serviceId);
         return view(
@@ -285,7 +289,15 @@ public class ServiceCatalogService
             indexingSourceLifecycle.retireIndexedFiles(
                     previous.id(), previous.repositoryId(), configuration.updatedAt());
         }
-        return repository.update(previous, configuration);
+        var updated = repository.update(previous, configuration);
+        if (sourceChanged || previous.active() != updated.active()) {
+            if (updated.active()) {
+                repository.publishedCommitId(updated.id()).ifPresent(commit ->
+                        reconciliation.request(updated.id(), commit, "SOURCE_REACTIVATED"));
+            }
+            reconciliation.requestAffectedBy(updated.id(), "SOURCE_AVAILABILITY_CHANGED");
+        }
+        return updated;
     }
 
     private static boolean sourceChanged(
@@ -323,10 +335,11 @@ public class ServiceCatalogService
                 configuration.updatedAt());
     }
 
-    private static ServiceIndexingStatusView statusView(
+    private ServiceIndexingStatusView statusView(
             CatalogServiceConfiguration configuration,
             ProjectionStatus projection,
             EmbeddingCoverageStore.Coverage coverage) {
+        var attempt = repository.latestAttempt(configuration.id()).orElse(null);
         return new ServiceIndexingStatusView(
                 configuration.id(),
                 configuration.active(),
@@ -337,6 +350,8 @@ public class ServiceCatalogService
                 configuration.detectedTechnology().buildTool(),
                 configuration.lastIndexedCommit(),
                 configuration.lastIndexingStatus().name(),
+                attempt == null ? null : attempt.status(),
+                attempt == null ? null : attempt.commit(),
                 projection.availability().name(),
                 projection.indexedCommitSha(),
                 coverage,

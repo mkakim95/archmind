@@ -46,6 +46,11 @@ final class JdbcIndexingJobLifecycleStore {
     }
 
     boolean heartbeat(UUID jobId, UUID claimToken, IndexingProgress progress, Instant heartbeatAt) {
+        return writeProgress(jobId, claimToken, progress, heartbeatAt, false);
+    }
+
+    private boolean writeProgress(UUID jobId, UUID claimToken, IndexingProgress progress,
+                                  Instant heartbeatAt, boolean publishing) {
         // The write is the read: the same statement that publishes progress reports whether an
         // operator asked this run to stop, so watching for a cancellation costs no extra query.
         var cancelRequested = jdbc.sql("""
@@ -61,7 +66,8 @@ final class JdbcIndexingJobLifecycleStore {
                             heartbeat_at = :at,
                             updated_at = :at
                         WHERE id = :jobId AND status = 'RUNNING' AND claim_token = :token
-                          AND heartbeat_at + lease_duration > clock_timestamp()
+                          AND heartbeat_at + lease_duration >
+                              CASE WHEN :publishing THEN transaction_timestamp() ELSE clock_timestamp() END
                         RETURNING cancel_requested_at IS NOT NULL AS cancel_requested
                         """)
                 .param("total", progress.totalFiles())
@@ -72,6 +78,7 @@ final class JdbcIndexingJobLifecycleStore {
                 .param("excluded", progress.excludedFiles())
                 .param("contextTotal", progress.contextTotalFiles())
                 .param("contextRead", progress.contextReadFiles())
+                .param("publishing", publishing)
                 .param("at", databaseTime(heartbeatAt))
                 .param("token", claimToken)
                 .param("jobId", jobId)
@@ -81,13 +88,7 @@ final class JdbcIndexingJobLifecycleStore {
         return cancelRequested.orElse(false);
     }
 
-    /**
-     * Ends a run an operator stopped.
-     *
-     * <p>The counters are kept exactly as the run left them: what a cancelled index did reach is
-     * still in the index, and hiding how far it came would only make the partial state harder to
-     * reason about.
-     */
+    /** Keep the counters for diagnosis. The private stage is discarded. */
     void markCancelled(UUID jobId, UUID claimToken, IndexingProgress progress, Instant transitionedAt) {
         int updated = jdbc.sql("""
                         UPDATE indexing_job
@@ -206,8 +207,8 @@ final class JdbcIndexingJobLifecycleStore {
     }
 
     void markCompleted(UUID jobId, UUID claimToken, IndexingProgress progress, Instant transitionedAt) {
-        // The final heartbeat persists all eight counters and holds the row lock until commit.
-        if (heartbeat(jobId, claimToken, progress, transitionedAt)) {
+        // Replay already holds the job lock. It can legitimately outlast the lease interval.
+        if (writeProgress(jobId, claimToken, progress, transitionedAt, true)) {
             throw new IndexingCancelledException("indexing job " + jobId + " was cancelled");
         }
         frontier.advance(jobId, transitionedAt);
@@ -306,6 +307,7 @@ final class JdbcIndexingJobLifecycleStore {
                             updated_at = :at
                         FROM indexing_job j
                         WHERE j.id = :jobId AND ic.id = j.indexed_commit_id
+                          AND (ic.status <> 'SUCCEEDED' OR :status = 'SUCCEEDED')
                         """)
                 .param("status", status)
                 .param("completedAt", databaseTime(completedAt), Types.TIMESTAMP_WITH_TIMEZONE)
@@ -313,7 +315,9 @@ final class JdbcIndexingJobLifecycleStore {
                 .param("at", databaseTime(transitionedAt))
                 .param("jobId", jobId)
                 .update();
-        requireOne(updated, jobId, "indexed commit transition");
+        if ("SUCCEEDED".equals(status)) {
+            requireOne(updated, jobId, "indexed commit transition");
+        }
     }
 
     private static void requireOne(int updated, UUID jobId, String operation) {

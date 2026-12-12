@@ -34,17 +34,20 @@ public class IndexingJobLifecycle {
     private final ArchitectureReconciliationRequestPort reconciliationRequests;
     private final IndexingProperties properties;
     private final Clock clock;
+    private final IndexPublication publication;
 
     @Autowired
     public IndexingJobLifecycle(
             IndexingJobRepository jobs,
             CatalogIndexingStatusPort catalogStatus,
             ArchitectureReconciliationRequestPort reconciliationRequests,
+            IndexPublication publication,
             IndexingProperties properties) {
         this(
                 jobs,
                 catalogStatus,
                 reconciliationRequests,
+                publication,
                 properties,
                 Clock.systemUTC());
     }
@@ -53,12 +56,14 @@ public class IndexingJobLifecycle {
             IndexingJobRepository jobs,
             CatalogIndexingStatusPort catalogStatus,
             ArchitectureReconciliationRequestPort reconciliationRequests,
+            IndexPublication publication,
             IndexingProperties properties,
             Clock clock) {
         this.jobs = jobs;
         this.catalogStatus = catalogStatus;
         this.reconciliationRequests = reconciliationRequests;
         this.properties = properties;
+        this.publication = publication;
         this.clock = clock;
     }
 
@@ -111,7 +116,7 @@ public class IndexingJobLifecycle {
      * Asks a job to stop on behalf of an operator.
      *
      * <p>A job that has not been claimed stops here and its service is reported as cancelled at
-     * once. A run in progress owns a lease and a half-written index, so it is only flagged: the
+     * once. A run in progress owns a lease and a private stage, so it is only flagged: the
      * worker reads the flag at its next heartbeat and ends the run itself, which is what keeps the
      * counters and the catalog status honest about how far it came.
      */
@@ -132,19 +137,17 @@ public class IndexingJobLifecycle {
 
     @Transactional
     public void analysisCompleted(IndexingJob job, IndexingProgress progress) {
+        if (progress.failedFiles() != 0) {
+            throw new IllegalStateException("cannot publish incomplete analysis");
+        }
+        publication.apply(job);
         Instant completedAt = clock.instant();
         jobs.markCompleted(job.id(), job.claimToken(), progress, completedAt);
-        CatalogFrontierUpdateOutcome catalogOutcome = record(job, IndexingStatus.SUCCEEDED);
-        if (catalogOutcome == CatalogFrontierUpdateOutcome.APPLIED_TO_FRONTIER) {
-            reconciliationRequests.request(
-                    job.serviceId(), job.indexedCommitId(), "INDEXING_SUCCEEDED");
-            reconciliationRequests.requestAffectedBy(
-                    job.serviceId(), "RELATED_SERVICE_FACTS_CHANGED");
-        } else {
-            LOGGER.info(
-                    "Skipping architecture reconciliation for stale completion service={} job={} commit={}",
-                    job.serviceId(), job.id(), job.targetCommitSha());
+        if (record(job, IndexingStatus.SUCCEEDED) != CatalogFrontierUpdateOutcome.APPLIED_TO_FRONTIER) {
+            throw new IllegalStateException("catalog rejected indexing publication");
         }
+        reconciliationRequests.request(job.serviceId(), job.indexedCommitId(), "INDEXING_SUCCEEDED");
+        reconciliationRequests.requestAffectedBy(job.serviceId(), "RELATED_SERVICE_FACTS_CHANGED");
         long durationMillis = Duration.between(
                         job.startedAt() == null ? job.createdAt() : job.startedAt(), completedAt)
                 .toMillis();

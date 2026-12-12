@@ -77,7 +77,7 @@ final class JdbcIndexingJobLeasing {
                         ORDER BY CASE WHEN job.status = 'RUNNING' THEN 0 ELSE 1 END,
                                  CASE WHEN job.job_type = 'FULL' THEN 0 ELSE 1 END,
                                  job.available_at, job.created_at, job.id
-                        FOR UPDATE OF job, repo_branch SKIP LOCKED
+                        FOR NO KEY UPDATE OF catalog, repo_branch, job SKIP LOCKED
                         LIMIT 1
                         """)
                 .param("claimedAt", databaseTime(claimedAt))
@@ -131,7 +131,7 @@ final class JdbcIndexingJobLeasing {
                             last_error = NULL,
                             updated_at = :claimedAt
                         FROM indexing_job j
-                        WHERE j.id = :jobId AND ic.id = j.indexed_commit_id
+                        WHERE j.id = :jobId AND ic.id = j.indexed_commit_id AND ic.status <> 'SUCCEEDED'
                         """)
                 .param("claimedAt", databaseTime(claimedAt))
                 .param("jobId", jobId)

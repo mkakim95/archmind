@@ -59,6 +59,7 @@ class IndexingJobLifecycleTest {
                 jobs,
                 catalog,
                 reconciliation,
+                mock(IndexPublication.class),
                 new IndexingProperties(
                         Duration.ofMinutes(2),
                         Duration.ofSeconds(2),
@@ -72,7 +73,7 @@ class IndexingJobLifecycleTest {
                         EmbeddingProperties.APPROVED_MODEL),
                 Clock.fixed(NOW, ZoneOffset.UTC));
 
-        var progress = new IndexingProgress(8, 4, 1, 2, 1, 3, 2, 2);
+        var progress = new IndexingProgress(8, 5, 1, 2, 0, 3, 2, 2);
         lifecycle.analysisCompleted(job, progress);
 
         verify(jobs).markCompleted(job.id(), job.claimToken(), progress, NOW);
@@ -101,6 +102,7 @@ class IndexingJobLifecycleTest {
                 jobs,
                 catalog,
                 reconciliation,
+                mock(IndexPublication.class),
                 new IndexingProperties(
                         Duration.ofMinutes(2),
                         Duration.ofSeconds(2),
@@ -114,8 +116,9 @@ class IndexingJobLifecycleTest {
                         EmbeddingProperties.APPROVED_MODEL),
                 Clock.fixed(NOW, ZoneOffset.UTC));
 
-        var progress = new IndexingProgress(8, 4, 1, 2, 1, 3, 2, 2);
-        lifecycle.analysisCompleted(job, progress);
+        var progress = new IndexingProgress(8, 5, 1, 2, 0, 3, 2, 2);
+        assertThatThrownBy(() -> lifecycle.analysisCompleted(job, progress))
+                .isInstanceOf(IllegalStateException.class);
 
         verify(jobs).markCompleted(job.id(), job.claimToken(), progress, NOW);
         verify(reconciliation, never()).request(any(), any(), any());
@@ -180,6 +183,7 @@ class IndexingJobLifecycleTest {
                 jobs,
                 catalog,
                 mock(ArchitectureReconciliationRequestPort.class),
+                mock(IndexPublication.class),
                 new IndexingProperties(
                         Duration.ofMinutes(2),
                         Duration.ofSeconds(2),

@@ -196,6 +196,8 @@ class ServiceCatalogControllerTest {
                         "Gradle",
                         "a".repeat(40),
                         "SUCCEEDED",
+                        "COMPLETED",
+                        "a".repeat(40),
                         "NOT_BUILT",
                         null,
                         new EmbeddingCoverageStore.Coverage(false, 0, 0, 0, 0),

@@ -123,17 +123,15 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
                                      AND interaction.indexed_commit_id <> :commitId
                                ) AS reusable_for_commit
                         FROM architecture_projection_frontier frontier
-                        JOIN indexed_commit indexed
-                          ON indexed.id = frontier.indexed_commit_id
-                        JOIN service_catalog_entry catalog
-                          ON catalog.service_id = frontier.service_id
+                        JOIN published_service_revision published
+                          ON published.service_id = frontier.service_id
+                         AND published.indexed_commit_id = frontier.indexed_commit_id
+                         AND published.publication_generation = frontier.publication_generation
                         JOIN architecture_projection_contract contract ON contract.id = 1
                         WHERE frontier.service_id = :serviceId
                           AND frontier.indexed_commit_id = :commitId
                           AND frontier.requested_generation = :generation
                           AND frontier.status = 'PENDING'
-                          AND indexed.commit_sha = catalog.last_indexed_commit
-                          AND catalog.last_indexing_status = 'SUCCEEDED'
                           AND contract.analysis_contract_version = :analysisVersion
                           AND contract.resolver_set_version = :resolverVersion
                         FOR UPDATE OF frontier

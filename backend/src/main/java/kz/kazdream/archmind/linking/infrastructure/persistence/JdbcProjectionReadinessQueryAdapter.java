@@ -57,34 +57,29 @@ public class JdbcProjectionReadinessQueryAdapter implements ProjectionReadinessQ
         }
         List<Map.Entry<UUID, ProjectionStatus>> rows = jdbc.sql("""
                         SELECT CASE
-                            WHEN frontier.service_id IS NULL THEN 'NOT_BUILT'
+                            WHEN published.service_id IS NULL OR frontier.service_id IS NULL THEN 'NOT_BUILT'
                             WHEN frontier.status = 'REINDEX_REQUIRED' THEN 'REINDEX_REQUIRED'
-                            WHEN frontier.status = 'FAILED' THEN 'FAILED'
                             WHEN frontier.status = 'NOT_BUILT' THEN 'NOT_BUILT'
+                            WHEN frontier.indexed_commit_id IS DISTINCT FROM published.indexed_commit_id
+                              OR frontier.publication_generation <> published.publication_generation THEN 'PENDING'
+                            WHEN frontier.status = 'FAILED' THEN 'FAILED'
                             WHEN frontier.status = 'PENDING' THEN 'PENDING'
                             WHEN frontier.analysis_contract_version IS DISTINCT FROM contract.analysis_contract_version
                                 THEN 'REINDEX_REQUIRED'
                             WHEN frontier.resolver_set_version IS DISTINCT FROM contract.resolver_set_version
                                 THEN 'PENDING'
-                            WHEN frontier.indexed_commit_id IS DISTINCT FROM indexed.id
-                                THEN 'PENDING'
-                            WHEN service.status <> 'ACTIVE'
-                              OR catalog.last_indexing_status <> 'SUCCEEDED'
-                                THEN 'NOT_BUILT'
                             ELSE 'READY'
                         END AS availability,
                         service.id AS service_id,
                         frontier_commit.commit_sha AS projection_commit_sha
                         FROM registered_service service
-                        LEFT JOIN service_catalog_entry catalog ON catalog.service_id = service.id
-                        LEFT JOIN indexed_commit indexed
-                          ON indexed.service_id = service.id
-                         AND indexed.branch_id = catalog.indexed_branch_id
-                         AND indexed.commit_sha = catalog.last_indexed_commit
+                        LEFT JOIN published_service_revision published ON published.service_id = service.id
                         LEFT JOIN architecture_projection_frontier frontier
                           ON frontier.service_id = service.id
                         LEFT JOIN indexed_commit frontier_commit
                           ON frontier_commit.id = frontier.indexed_commit_id
+                         AND frontier_commit.id = published.indexed_commit_id
+                         AND frontier.publication_generation = published.publication_generation
                         CROSS JOIN architecture_projection_contract contract
                         WHERE contract.id = 1
                           AND service.id IN (:serviceIds)

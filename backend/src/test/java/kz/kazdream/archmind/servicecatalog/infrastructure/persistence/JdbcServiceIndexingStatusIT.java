@@ -46,7 +46,8 @@ class JdbcServiceIndexingStatusIT {
             }
         };
         var proxy = new ProxyFactory(new ServiceCatalogService(
-                catalog, null, null, null, null, null, projection, embeddings, Clock.systemUTC()));
+                catalog, null, null, null, null, null, projection, embeddings, kz.kazdream.archmind.linking.application.port.in.ArchitectureReconciliationRequestPort.noop(),
+                Clock.systemUTC()));
         var advice = new TransactionInterceptor();
         advice.setTransactionManager(transactions);
         advice.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());

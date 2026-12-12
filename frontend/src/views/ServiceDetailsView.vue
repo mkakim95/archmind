@@ -87,7 +87,6 @@ let lastPolledStatus = ''
 
 const latestJob = computed(() => jobs.value[0] ?? null)
 const hasIndexedCommit = computed(() => Boolean(service.value?.lastIndexedCommit?.trim()))
-const currentStatus = computed(() => latestJob.value?.status ?? service.value?.lastIndexingStatus)
 const cancellable = computed(() => isCancellableJob(latestJob.value))
 const inContextPass = computed(
   () => describeIndexingProgress(latestJob.value)?.phase === 'CONTEXT',
@@ -204,7 +203,9 @@ async function readSemanticStatus() {
   // A different operator or webhook may have published or started a run during catch-up.
   // Fetch the matching history before replacing any metadata shown with the old facts.
   const changed = isCurrentLoad(generation, requestedId) && service.value
-    && !poller.running.value && !samePublication(service.value, status)
+    && !poller.running.value && (!samePublication(service.value, status)
+      || (status.latestAttemptStatus && (status.latestAttemptStatus !== latestJob.value?.status
+        || status.latestAttemptCommit !== latestJob.value?.targetCommit)))
   const snapshot = changed ? await readSnapshot(requestedId) : null
   return { status, snapshot }
 }
@@ -636,12 +637,7 @@ function errorMessage(error: unknown, fallback: string): string {
       <div class="detail-metrics">
         <article>
           <span>{{ t('details.indexingStatus') }}</span>
-          <StatusBadge
-            :status="currentStatus"
-            :interactive="detailsOpenable(currentStatus, latestJob)"
-            :hint="detailsHint(currentStatus)"
-            @select="openFailure(latestJob?.id ?? null)"
-          />
+          <StatusBadge :status="service.lastIndexingStatus" />
         </article>
         <article>
           <span>{{ t('details.lastIndexedCommit') }}</span>
@@ -692,7 +688,9 @@ function errorMessage(error: unknown, fallback: string): string {
       >
         <div class="current-job__header">
           <div>
-            <p class="eyebrow">{{ t('details.currentJob') }}</p>
+            <p class="eyebrow">
+              {{ t('details.currentJob') }} · <code :title="latestJob.targetCommit">{{ shortSha(latestJob.targetCommit) }}</code>
+            </p>
             <h2 id="current-job-title">
               {{
                 latestJob.type === 'FULL'
@@ -886,7 +884,9 @@ function errorMessage(error: unknown, fallback: string): string {
     @cancel.prevent="closeCancelConfirmation"
   >
     <section class="confirmation-panel">
-      <p class="eyebrow">{{ t('details.currentJob') }}</p>
+      <p class="eyebrow">
+              {{ t('details.currentJob') }} · <code :title="latestJob.targetCommit">{{ shortSha(latestJob.targetCommit) }}</code>
+            </p>
       <h2 id="cancel-indexing-title">
         {{ t('details.cancelTitle', { name: service.name }) }}
       </h2>

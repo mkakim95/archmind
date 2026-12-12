@@ -151,6 +151,28 @@ class GroundedChatServiceTest {
     }
 
     @Test
+    void aLaterProjectionCannotSupplyADiagramForEarlierCitations() {
+        var revision = new java.util.concurrent.atomic.AtomicLong(1);
+        var service = new GroundedChatServiceTestBuilder(retrieval, catalog, history, model,
+                new SourceLinkService(List.of(new GitLabSourceLinkBuilder())), properties(0.6))
+                .withDiagrams(diagrams)
+                .withPublications(ids -> List.of(Long.toString(revision.get())))
+                .build();
+        when(retrieval.retrieve(any())).thenReturn(new HybridRetrievalResponse(
+                "Who consumes resource.changed?", true, 100, List.of(relationResult(ORDERS, 0.95))));
+        when(diagrams.generate(any())).thenAnswer(call -> {
+            revision.incrementAndGet();
+            return Optional.of(new VerifiedDiagram(DiagramType.KAFKA, "flowchart LR\n",
+                    List.of(), List.of(), List.of(), List.of(), false));
+        });
+
+        var answer = service.ask(new ChatCommand(null, "Who consumes resource.changed?", Set.of(ORDERS)));
+        assertThat(answer.status()).isEqualTo(ChatAnswerStatus.ANSWERED);
+        assertThat(answer.evidence()).hasSize(1);
+        assertThat(answer.diagram()).isNull();
+    }
+
+    @Test
     void attachesOnlyTheVerifiedDiagramSelectedByGroundedRelationIds() {
         RetrievalResult relation = relationResult(ORDERS, 0.95);
         VerifiedDiagram verified = new VerifiedDiagram(

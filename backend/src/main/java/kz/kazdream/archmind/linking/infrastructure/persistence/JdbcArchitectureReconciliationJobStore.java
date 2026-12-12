@@ -56,6 +56,10 @@ public class JdbcArchitectureReconciliationJobStore
                              AND frontier.indexed_commit_id = job.indexed_commit_id
                              AND frontier.requested_generation = job.generation
                              AND frontier.status = 'PENDING'
+                            JOIN published_service_revision published
+                              ON published.service_id = frontier.service_id
+                             AND published.indexed_commit_id = job.indexed_commit_id
+                             AND published.publication_generation = frontier.publication_generation
                             WHERE (
                                 (job.status IN ('PENDING', 'RETRY') AND job.available_at <= :claimedAt)
                                 OR (job.status = 'RUNNING' AND job.heartbeat_at < :staleBefore)
@@ -203,18 +207,15 @@ public class JdbcArchitectureReconciliationJobStore
     public List<RefreshCandidate> findResolverRefreshCandidates(
             int analysisContractVersion, String resolverSetVersion) {
         return jdbc.sql("""
-                        SELECT frontier.service_id, indexed.id AS indexed_commit_id
+                        SELECT frontier.service_id, published.indexed_commit_id
                         FROM architecture_projection_frontier frontier
-                        JOIN indexed_commit indexed ON indexed.id = frontier.indexed_commit_id
-                        JOIN service_catalog_entry catalog
-                          ON catalog.service_id = frontier.service_id
-                         AND catalog.last_indexed_commit = indexed.commit_sha
-                         AND catalog.last_indexing_status = 'SUCCEEDED'
+                        JOIN published_service_revision published ON published.service_id = frontier.service_id
                         WHERE frontier.status = 'READY'
                           AND frontier.analysis_contract_version = :analysisVersion
                           AND (
                               frontier.resolver_set_version IS DISTINCT FROM :resolverVersion
-                              OR frontier.indexed_commit_id IS DISTINCT FROM indexed.id
+                              OR frontier.indexed_commit_id IS DISTINCT FROM published.indexed_commit_id
+                              OR frontier.publication_generation <> published.publication_generation
                           )
                         ORDER BY frontier.service_id
                         """)

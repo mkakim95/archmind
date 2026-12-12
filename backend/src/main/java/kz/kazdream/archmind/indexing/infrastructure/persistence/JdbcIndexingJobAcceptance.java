@@ -43,7 +43,7 @@ final class JdbcIndexingJobAcceptance {
                           AND b.name = :branch
                           AND b.status = 'ACTIVE'
                           AND s.status = 'ACTIVE'
-                        FOR SHARE OF c, b
+                        FOR NO KEY UPDATE OF c, b
                         """)
                 .param("serviceId", request.serviceId())
                 .param("provider", request.provider().name())
@@ -216,7 +216,7 @@ final class JdbcIndexingJobAcceptance {
                                     completed_at = NULL,
                                     last_error = NULL,
                                     updated_at = :at
-                                WHERE id = :indexedCommitId
+                                WHERE id = :indexedCommitId AND status <> 'SUCCEEDED'
                                 """)
                         .param("at", databaseTime(acceptedAt))
                         .param("indexedCommitId", indexedCommitId)
