@@ -149,6 +149,6 @@ class IncrementalIndexingSchedulerTest {
                 NOW,
                 null,
                 null,
-                null);
+                null, UUID.randomUUID());
     }
 }

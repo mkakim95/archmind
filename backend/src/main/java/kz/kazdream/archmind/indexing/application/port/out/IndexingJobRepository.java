@@ -16,7 +16,7 @@ public interface IndexingJobRepository {
 
     Optional<IndexingJob> claimNext(Instant claimedAt, Instant staleBefore);
 
-    void updateCommitMetadata(UUID jobId, Instant authoredAt, Instant committedAt);
+    void updateCommitMetadata(UUID jobId, UUID claimToken, Instant authoredAt, Instant committedAt);
 
     /**
      * Publishes progress and reports back whether the run has been asked to stop.
@@ -26,21 +26,21 @@ public interface IndexingJobRepository {
      *
      * @return whether an operator asked this job to stop
      */
-    boolean heartbeat(UUID jobId, IndexingProgress progress, Instant heartbeatAt);
+    boolean heartbeat(UUID jobId, UUID claimToken, IndexingProgress progress, Instant heartbeatAt);
 
     void markRetryable(
-            UUID jobId,
+            UUID jobId, UUID claimToken,
             IndexingProgress progress,
             Instant availableAt,
             IndexingFailure failure,
             Instant transitionedAt);
 
     void markFailed(
-            UUID jobId, IndexingProgress progress, IndexingFailure failure, Instant transitionedAt);
+            UUID jobId, UUID claimToken, IndexingProgress progress, IndexingFailure failure, Instant transitionedAt);
 
-    void markCompleted(UUID jobId, IndexingProgress progress, Instant transitionedAt);
+    void markCompleted(UUID jobId, UUID claimToken, IndexingProgress progress, Instant transitionedAt);
 
-    void markCancelled(UUID jobId, IndexingProgress progress, Instant transitionedAt);
+    void markCancelled(UUID jobId, UUID claimToken, IndexingProgress progress, Instant transitionedAt);
 
     /** Stops a queued job outright, or asks a running one to stop at its next file boundary. */
     IndexingCancellation requestCancellation(UUID jobId, Instant requestedAt);

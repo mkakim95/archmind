@@ -342,7 +342,7 @@ class JdbcImpactAnalysisIT {
                 rs.getObject("repository_id", UUID.class), rs.getObject("indexed_branch_id", UUID.class),
                 SourceProvider.GITHUB, 1, rs.getString("remote_uri"), "main", rs.getString("commit_sha"), null, "fixture",
                 IndexingJobType.FULL, IndexingTrigger.MANUAL, IndexingJobStatus.RUNNING,
-                0, 0, 0, 0, 0, 0, 0, 0, 0, Instant.now(), null, null, null, null, Instant.now(), null, null, null)).single();
+                0, 0, 0, 0, 0, 0, 0, 0, 0, Instant.now(), null, null, null, null, Instant.now(), null, null, null, UUID.randomUUID())).single();
     }
 
     private static void publish(JdbcClient jdbc, ObjectMapper mapper, JdbcArchitectureProjectionStore projection, IndexingJob job) {

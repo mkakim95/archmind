@@ -40,7 +40,8 @@ public record IndexingJob(
         /** When an operator asked this run to stop, or {@code null} while nobody has. */
         Instant cancelRequestedAt,
         String failureSummary,
-        String failureDetail) {
+        String failureDetail,
+        UUID claimToken) {
 
     public IndexingJob {
         Objects.requireNonNull(id, "id");

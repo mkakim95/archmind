@@ -77,7 +77,7 @@ class IndexingJobViewTest {
                 job.availableAt(),
                 requestedAt,
                 job.failureSummary(),
-                job.failureDetail());
+                job.failureDetail(), UUID.randomUUID());
     }
 
     private static IndexingJob job(Instant startedAt, Instant finishedAt) {
@@ -117,6 +117,6 @@ class IndexingJobViewTest {
                 NOW.minusSeconds(60),
                 null,
                 null,
-                null);
+                null, UUID.randomUUID());
     }
 }

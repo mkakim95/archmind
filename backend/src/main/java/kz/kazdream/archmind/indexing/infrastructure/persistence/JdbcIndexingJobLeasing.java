@@ -90,6 +90,7 @@ final class JdbcIndexingJobLeasing {
         }
 
         UUID jobId = candidate.get();
+        jdbc.sql("DELETE FROM index_stage WHERE job_id = :id").param("id", jobId).update();
         IndexingJob candidateJob = jobs.findById(jobId).orElseThrow();
         if (candidateJob.type() == IndexingJobType.FULL) {
             supersession.supersedeOlderQueuedJobs(candidateJob, claimedAt);
@@ -100,6 +101,8 @@ final class JdbcIndexingJobLeasing {
                             attempt_count = attempt_count + 1,
                             started_at = COALESCE(started_at, :claimedAt),
                             claim_at = :claimedAt,
+                            claim_token = gen_random_uuid(),
+                            lease_duration = :leaseMillis * interval '1 millisecond',
                             heartbeat_at = :claimedAt,
                             total_files = 0,
                             processed_files = 0,
@@ -116,6 +119,7 @@ final class JdbcIndexingJobLeasing {
                         """)
                 .param("claimedAt", databaseTime(claimedAt))
                 .param("legacy", LEGACY_REINDEX_REQUIRED)
+                .param("leaseMillis", java.time.Duration.between(staleBefore, claimedAt).toMillis())
                 .param("jobId", jobId)
                 .update();
         jdbc.sql("""

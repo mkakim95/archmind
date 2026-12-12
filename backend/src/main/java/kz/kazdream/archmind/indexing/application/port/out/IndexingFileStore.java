@@ -7,6 +7,7 @@ import java.util.UUID;
 import kz.kazdream.archmind.indexing.domain.IndexingJob;
 import kz.kazdream.archmind.indexing.domain.analysis.FileAnalysisResult;
 import kz.kazdream.archmind.indexing.domain.analysis.IndexingFileInput;
+import kz.kazdream.archmind.indexing.domain.analysis.StagedReplacement;
 import kz.kazdream.archmind.indexing.domain.technology.FileTechnologyDetection;
 
 public interface IndexingFileStore {
@@ -74,6 +75,8 @@ public interface IndexingFileStore {
                 embeddingModelIdentifier,
                 indexedAt);
     }
+
+    FileReplacement replay(IndexingJob job, StagedReplacement change, String embeddingModelIdentifier, Instant indexedAt);
 
     boolean deletePath(UUID serviceId, UUID repositoryId, String path, Instant deletedAt);
 

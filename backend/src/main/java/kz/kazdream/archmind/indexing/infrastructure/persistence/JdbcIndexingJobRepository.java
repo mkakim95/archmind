@@ -53,46 +53,46 @@ public class JdbcIndexingJobRepository implements IndexingJobRepository {
     }
 
     @Override
-    public void updateCommitMetadata(UUID jobId, Instant authoredAt, Instant committedAt) {
-        lifecycle.updateCommitMetadata(jobId, authoredAt, committedAt);
+    public void updateCommitMetadata(UUID jobId, UUID claimToken, Instant authoredAt, Instant committedAt) {
+        lifecycle.updateCommitMetadata(jobId, claimToken, authoredAt, committedAt);
     }
 
     @Override
-    public boolean heartbeat(UUID jobId, IndexingProgress progress, Instant heartbeatAt) {
-        return lifecycle.heartbeat(jobId, progress, heartbeatAt);
+    public boolean heartbeat(UUID jobId, UUID claimToken, IndexingProgress progress, Instant heartbeatAt) {
+        return lifecycle.heartbeat(jobId, claimToken, progress, heartbeatAt);
     }
 
     @Override
     @Transactional
     public void markRetryable(
-            UUID jobId,
+            UUID jobId, UUID claimToken,
             IndexingProgress progress,
             Instant availableAt,
             IndexingFailure failure,
             Instant transitionedAt) {
-        lifecycle.markRetryable(jobId, progress, availableAt, failure, transitionedAt);
+        lifecycle.markRetryable(jobId, claimToken, progress, availableAt, failure, transitionedAt);
     }
 
     @Override
     @Transactional
     public void markFailed(
-            UUID jobId,
+            UUID jobId, UUID claimToken,
             IndexingProgress progress,
             IndexingFailure failure,
             Instant transitionedAt) {
-        lifecycle.markFailed(jobId, progress, failure, transitionedAt);
+        lifecycle.markFailed(jobId, claimToken, progress, failure, transitionedAt);
     }
 
     @Override
     @Transactional
-    public void markCompleted(UUID jobId, IndexingProgress progress, Instant transitionedAt) {
-        lifecycle.markCompleted(jobId, progress, transitionedAt);
+    public void markCompleted(UUID jobId, UUID claimToken, IndexingProgress progress, Instant transitionedAt) {
+        lifecycle.markCompleted(jobId, claimToken, progress, transitionedAt);
     }
 
     @Override
     @Transactional
-    public void markCancelled(UUID jobId, IndexingProgress progress, Instant transitionedAt) {
-        lifecycle.markCancelled(jobId, progress, transitionedAt);
+    public void markCancelled(UUID jobId, UUID claimToken, IndexingProgress progress, Instant transitionedAt) {
+        lifecycle.markCancelled(jobId, claimToken, progress, transitionedAt);
     }
 
     @Override

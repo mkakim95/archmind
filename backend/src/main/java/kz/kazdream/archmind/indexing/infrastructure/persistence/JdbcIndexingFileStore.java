@@ -4,8 +4,6 @@ import kz.kazdream.archmind.indexing.application.port.out.IndexingFileStore;
 import kz.kazdream.archmind.indexing.domain.IndexingJob;
 import kz.kazdream.archmind.indexing.domain.analysis.*;
 import kz.kazdream.archmind.indexing.domain.technology.FileTechnologyDetection;
-import kz.kazdream.archmind.indexing.domain.technology.TechnologyCategory;
-import kz.kazdream.archmind.indexing.domain.technology.TechnologyDetectionSignal;
 import kz.kazdream.archmind.knowledge.application.port.out.KnowledgeWriteOperations;
 import kz.kazdream.archmind.knowledge.application.port.out.KnowledgeWriteOperations.ActiveEvidenceWrite;
 import kz.kazdream.archmind.knowledge.application.port.out.KnowledgeWriteOperations.ChunkEmbeddingWrite;
@@ -99,13 +97,27 @@ public class JdbcIndexingFileStore implements IndexingFileStore {
             FileTechnologyDetection technologyDetection,
             String embeddingModelIdentifier,
             Instant indexedAt) {
+        return replace(job, StagedReplacement.of(file, parserVersion, analysis, technologyDetection),
+                current, pathToRemove, embeddingModelIdentifier, indexedAt);
+    }
+
+    @Override
+    @Transactional
+    public FileReplacement replay(IndexingJob job, StagedReplacement change,
+                                  String embeddingModelIdentifier, Instant indexedAt) {
+        return replace(job, change, findCurrent(job.repositoryId(), change.file().path()).orElse(null),
+                null, embeddingModelIdentifier, indexedAt);
+    }
+
+    private FileReplacement replace(IndexingJob job, StagedReplacement change, CurrentFile current,
+                                    String pathToRemove, String embeddingModelIdentifier, Instant indexedAt) {
+        var file = change.file();
+        var analysis = change.analysis();
+        var parserVersion = change.parserVersion();
+        var technologyDetection = change.technologies();
         requireMatchingIdentity(job, file);
         requireText(parserVersion, "parserVersion");
         requireText(embeddingModelIdentifier, "embeddingModelIdentifier");
-        if (technologyDetection == null || !file.path().equals(technologyDetection.path())) {
-            throw new IllegalArgumentException(
-                    "technology detection must belong to the indexed file");
-        }
 
         Map<ReusableEmbeddingKey, String> reusableEmbeddings = new HashMap<>();
 
@@ -156,7 +168,7 @@ public class JdbcIndexingFileStore implements IndexingFileStore {
                 .param("commitSha", job.targetCommitSha())
                 .param("path", file.path())
                 .param("contentHash", file.contentHash())
-                .param("language", detectedFileLanguage(technologyDetection), Types.VARCHAR)
+                .param("language", file.language(), Types.VARCHAR)
                 .param("byteSize", file.byteSize())
                 .param("parserVersion", parserVersion)
                 .param(
@@ -178,7 +190,7 @@ public class JdbcIndexingFileStore implements IndexingFileStore {
 
     private void writeNodes(
             IndexingJob job,
-            IndexingFileInput file,
+            StagedReplacement.Metadata file,
             UUID indexedFileId,
             FileAnalysisResult analysis,
             Map<NodeReference, UUID> nodes,
@@ -218,7 +230,7 @@ public class JdbcIndexingFileStore implements IndexingFileStore {
 
     private void writeRelations(
             IndexingJob job,
-            IndexingFileInput file,
+            StagedReplacement.Metadata file,
             UUID indexedFileId,
             FileAnalysisResult analysis,
             Map<NodeReference, UUID> nodes,
@@ -261,7 +273,7 @@ public class JdbcIndexingFileStore implements IndexingFileStore {
      */
     private void writeChunks(
             IndexingJob job,
-            IndexingFileInput file,
+            StagedReplacement.Metadata file,
             UUID indexedFileId,
             FileAnalysisResult analysis,
             Map<ReusableEmbeddingKey, String> reusableEmbeddings,
@@ -536,18 +548,7 @@ public class JdbcIndexingFileStore implements IndexingFileStore {
         return result;
     }
 
-    private static String detectedFileLanguage(FileTechnologyDetection detection) {
-        return detection.signals().stream()
-                .filter(signal -> signal.candidate().category() == TechnologyCategory.LANGUAGE)
-                .sorted(Comparator.comparingLong(TechnologyDetectionSignal::dominanceWeight)
-                        .reversed()
-                        .thenComparing(signal -> signal.candidate().name()))
-                .map(signal -> signal.candidate().name())
-                .findFirst()
-                .orElse(null);
-    }
-
-    private static void requireMatchingIdentity(IndexingJob job, IndexingFileInput file) {
+    private static void requireMatchingIdentity(IndexingJob job, StagedReplacement.Metadata file) {
         if (!job.serviceId().equals(file.serviceId())
                 || !job.repositoryId().equals(file.repositoryId())
                 || !job.branch().equals(file.branch())

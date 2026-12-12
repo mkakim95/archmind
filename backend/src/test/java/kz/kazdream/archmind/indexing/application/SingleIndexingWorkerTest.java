@@ -395,7 +395,7 @@ class SingleIndexingWorkerTest {
         // publishes the discovered file count; the per-file counters stay in memory. This
         // repository has no context files, so the context pass announces nothing either.
         verify(jobs, org.mockito.Mockito.times(1))
-                .heartbeat(job.id(), IndexingProgress.started(3), NOW);
+                .heartbeat(job.id(), job.claimToken(), IndexingProgress.started(3), NOW);
         verify(lifecycle).analysisCompleted(job, new IndexingProgress(3, 3, 0, 0, 0));
     }
 
@@ -430,7 +430,7 @@ class SingleIndexingWorkerTest {
         ArgumentCaptor<Instant> beats = ArgumentCaptor.forClass(Instant.class);
         ArgumentCaptor<IndexingProgress> reported = ArgumentCaptor.forClass(IndexingProgress.class);
         verify(jobs, atLeastOnce())
-                .heartbeat(eq(job.id()), reported.capture(), beats.capture());
+                .heartbeat(eq(job.id()), eq(job.claimToken()), reported.capture(), beats.capture());
         assertThat(beats.getAllValues()).anyMatch(beat -> beat.isAfter(NOW));
         // The heartbeat also carries how far the context pass has come, so the pass is visible as
         // work in progress rather than as a run sitting at zero.
@@ -512,7 +512,7 @@ class SingleIndexingWorkerTest {
                 "src/One.java", "class One {}",
                 "src/Two.java", "class Two {}",
                 "src/Three.java", "class Three {}"));
-        when(jobs.heartbeat(eq(job.id()), any(), any())).thenReturn(true);
+        when(jobs.heartbeat(eq(job.id()), eq(job.claimToken()), any(), any())).thenReturn(true);
 
         assertThat(worker.runOne()).isTrue();
 
@@ -540,7 +540,7 @@ class SingleIndexingWorkerTest {
         when(files.findCurrent(eq(job.repositoryId()), anyString())).thenReturn(Optional.empty());
         when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
-        when(jobs.heartbeat(eq(job.id()), any(), any())).thenReturn(false, true);
+        when(jobs.heartbeat(eq(job.id()), eq(job.claimToken()), any(), any())).thenReturn(false, true);
         worker = worker(
                 DataSize.ofMegabytes(16),
                 IndexingProperties.Exclusions.none(),
@@ -982,6 +982,6 @@ class SingleIndexingWorkerTest {
                 NOW.minusSeconds(10),
                 null,
                 failure,
-                null);
+                null, UUID.randomUUID());
     }
 }

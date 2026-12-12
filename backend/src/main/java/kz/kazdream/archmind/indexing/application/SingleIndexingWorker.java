@@ -130,7 +130,7 @@ public class SingleIndexingWorker {
 
     private void execute(IndexingJob job) {
         IndexingProgressTracker progress = new IndexingProgressTracker(
-                jobs, job.id(), clock, properties.heartbeatInterval());
+                jobs, job.id(), job.claimToken(), clock, properties.heartbeatInterval());
         boolean unsupportedFactsCleanupAttempted = false;
         LOGGER.info(
                 "Indexing job started service={} job={} branch={} commit={} type={} attempt={}",
@@ -180,7 +180,7 @@ public class SingleIndexingWorker {
                 job.createdAt());
         var changeSet = changes.load(event);
         jobs.updateCommitMetadata(
-                job.id(), changeSet.targetCommit().authoredAt(), changeSet.targetCommit().committedAt());
+                job.id(), job.claimToken(), changeSet.targetCommit().authoredAt(), changeSet.targetCommit().committedAt());
 
         progress.start(changeSet.files().size());
         List<IndexingFileInput> contextInputs = changeSet.files().stream()
@@ -271,7 +271,7 @@ public class SingleIndexingWorker {
                 properties.snapshotContentCache().toBytes(),
                 fileFilter::accepts);
         jobs.updateCommitMetadata(
-                job.id(), snapshot.targetCommit().authoredAt(), snapshot.targetCommit().committedAt());
+                job.id(), job.claimToken(), snapshot.targetCommit().authoredAt(), snapshot.targetCommit().committedAt());
         // Excluded paths are dropped from the listing, so anything indexed under an earlier
         // exclusion configuration is reconciled here as drift and removed.
         List<String> paths = snapshot.paths();

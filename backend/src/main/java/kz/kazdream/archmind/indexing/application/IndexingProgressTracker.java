@@ -25,6 +25,7 @@ final class IndexingProgressTracker {
 
     private final IndexingJobRepository jobs;
     private final UUID jobId;
+    private final UUID claimToken;
     private final Clock clock;
     private final Duration interval;
 
@@ -32,9 +33,10 @@ final class IndexingProgressTracker {
     private Instant writtenAt;
 
     IndexingProgressTracker(
-            IndexingJobRepository jobs, UUID jobId, Clock clock, Duration interval) {
+            IndexingJobRepository jobs, UUID jobId, UUID claimToken, Clock clock, Duration interval) {
         this.jobs = jobs;
         this.jobId = jobId;
+        this.claimToken = claimToken;
         this.clock = clock;
         this.interval = interval;
         this.writtenAt = clock.instant();
@@ -107,7 +109,7 @@ final class IndexingProgressTracker {
      * file boundary, with the counters reached so far already written.
      */
     private void write(Instant at) {
-        boolean cancelRequested = jobs.heartbeat(jobId, progress, at);
+        boolean cancelRequested = jobs.heartbeat(jobId, claimToken, progress, at);
         writtenAt = at;
         if (cancelRequested) {
             throw new IndexingCancelledException("indexing job " + jobId + " was cancelled");

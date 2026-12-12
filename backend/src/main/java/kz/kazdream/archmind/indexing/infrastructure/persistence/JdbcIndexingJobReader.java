@@ -25,7 +25,7 @@ final class JdbcIndexingJobReader {
                    j.context_total_files, j.context_read_files,
                    j.created_at, j.started_at,
                    j.finished_at, j.claim_at, j.heartbeat_at, j.available_at,
-                   j.cancel_requested_at,
+                   j.cancel_requested_at, j.claim_token,
                    j.last_error, j.failure_detail, j.provider, j.provider_project_id,
                    j.repository_url AS remote_uri, j.branch_name, ic.service_id,
                    ic.repository_id, ic.branch_id, ic.commit_sha
@@ -145,7 +145,8 @@ final class JdbcIndexingJobReader {
                 instant(rs, "available_at"),
                 instant(rs, "cancel_requested_at"),
                 rs.getString("last_error"),
-                rs.getString("failure_detail"));
+                rs.getString("failure_detail"),
+                rs.getObject("claim_token", UUID.class));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

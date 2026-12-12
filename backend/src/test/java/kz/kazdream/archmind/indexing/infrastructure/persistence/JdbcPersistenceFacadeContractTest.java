@@ -102,6 +102,7 @@ class JdbcPersistenceFacadeContractTest {
                 JdbcIndexingJobRepository.class,
                 "markRetryable",
                 UUID.class,
+                UUID.class,
                 IndexingProgress.class,
                 Instant.class,
                 IndexingFailure.class,
@@ -110,6 +111,7 @@ class JdbcPersistenceFacadeContractTest {
                 JdbcIndexingJobRepository.class,
                 "markFailed",
                 UUID.class,
+                UUID.class,
                 IndexingProgress.class,
                 IndexingFailure.class,
                 Instant.class);
@@ -117,11 +119,13 @@ class JdbcPersistenceFacadeContractTest {
                 JdbcIndexingJobRepository.class,
                 "markCompleted",
                 UUID.class,
+                UUID.class,
                 IndexingProgress.class,
                 Instant.class);
         assertTransactional(
                 JdbcIndexingJobRepository.class,
                 "markCancelled",
+                UUID.class,
                 UUID.class,
                 IndexingProgress.class,
                 Instant.class);

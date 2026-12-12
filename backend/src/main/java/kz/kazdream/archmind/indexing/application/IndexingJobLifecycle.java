@@ -85,20 +85,20 @@ public class IndexingJobLifecycle {
             IndexingProgress progress,
             Instant availableAt,
             IndexingFailure failure) {
-        jobs.markRetryable(job.id(), progress, availableAt, failure, clock.instant());
+        jobs.markRetryable(job.id(), job.claimToken(), progress, availableAt, failure, clock.instant());
         record(job, IndexingStatus.PENDING);
     }
 
     @Transactional
     public void failed(IndexingJob job, IndexingProgress progress, IndexingFailure failure) {
-        jobs.markFailed(job.id(), progress, failure, clock.instant());
+        jobs.markFailed(job.id(), job.claimToken(), progress, failure, clock.instant());
         record(job, IndexingStatus.FAILED);
     }
 
     /** Ends a run that an operator asked to stop, keeping the counters it reached. */
     @Transactional
     public void cancelled(IndexingJob job, IndexingProgress progress) {
-        jobs.markCancelled(job.id(), progress, clock.instant());
+        jobs.markCancelled(job.id(), job.claimToken(), progress, clock.instant());
         record(job, IndexingStatus.CANCELLED);
         LOGGER.info(
                 "Indexing job cancelled service={} job={} branch={} commit={} total={} processed={} skipped={} deleted={} failed={}",
@@ -133,7 +133,7 @@ public class IndexingJobLifecycle {
     @Transactional
     public void analysisCompleted(IndexingJob job, IndexingProgress progress) {
         Instant completedAt = clock.instant();
-        jobs.markCompleted(job.id(), progress, completedAt);
+        jobs.markCompleted(job.id(), job.claimToken(), progress, completedAt);
         CatalogFrontierUpdateOutcome catalogOutcome = record(job, IndexingStatus.SUCCEEDED);
         if (catalogOutcome == CatalogFrontierUpdateOutcome.APPLIED_TO_FRONTIER) {
             reconciliationRequests.request(

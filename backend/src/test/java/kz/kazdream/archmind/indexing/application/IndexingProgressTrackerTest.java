@@ -26,12 +26,13 @@ class IndexingProgressTrackerTest {
     private static final Duration INTERVAL = Duration.ofSeconds(2);
 
     private final IndexingJobRepository jobs = mock(IndexingJobRepository.class);
+    private final UUID token = UUID.randomUUID();
     private final UUID jobId = UUID.randomUUID();
 
     @Test
     void writesOneHeartbeatPerThrottlingWindowInsteadOfOnePerFile() {
         AdvancingClock clock = new AdvancingClock(NOW);
-        IndexingProgressTracker tracker = new IndexingProgressTracker(jobs, jobId, clock, INTERVAL);
+        IndexingProgressTracker tracker = new IndexingProgressTracker(jobs, jobId, token, clock, INTERVAL);
 
         tracker.start(10);
         for (int file = 0; file < 10; file++) {
@@ -39,10 +40,10 @@ class IndexingProgressTrackerTest {
             tracker.advance(IndexingProgress::processed);
         }
 
-        verify(jobs).heartbeat(jobId, IndexingProgress.started(10), NOW);
-        verify(jobs).heartbeat(jobId, new IndexingProgress(10, 4, 0, 0, 0), NOW.plusSeconds(2));
-        verify(jobs).heartbeat(jobId, new IndexingProgress(10, 8, 0, 0, 0), NOW.plusSeconds(4));
-        verify(jobs, times(3)).heartbeat(eq(jobId), any(), any());
+        verify(jobs).heartbeat(jobId, token, IndexingProgress.started(10), NOW);
+        verify(jobs).heartbeat(jobId, token, new IndexingProgress(10, 4, 0, 0, 0), NOW.plusSeconds(2));
+        verify(jobs).heartbeat(jobId, token, new IndexingProgress(10, 8, 0, 0, 0), NOW.plusSeconds(4));
+        verify(jobs, times(3)).heartbeat(eq(jobId), eq(token), any(), any());
         // The two files indexed after the last write stay in memory; the terminal transition
         // persists them along with the job status.
         assertThat(tracker.current()).isEqualTo(new IndexingProgress(10, 10, 0, 0, 0));
@@ -51,7 +52,7 @@ class IndexingProgressTrackerTest {
     @Test
     void keepsCountingEveryOutcomeWhileTheWindowIsClosed() {
         AdvancingClock clock = new AdvancingClock(NOW);
-        IndexingProgressTracker tracker = new IndexingProgressTracker(jobs, jobId, clock, INTERVAL);
+        IndexingProgressTracker tracker = new IndexingProgressTracker(jobs, jobId, token, clock, INTERVAL);
 
         tracker.start(4);
         tracker.advance(IndexingProgress::processed);
@@ -60,14 +61,14 @@ class IndexingProgressTrackerTest {
         tracker.advance(IndexingProgress::failed);
 
         assertThat(tracker.current()).isEqualTo(new IndexingProgress(4, 1, 1, 1, 1));
-        verify(jobs, times(1)).heartbeat(eq(jobId), any(), any());
+        verify(jobs, times(1)).heartbeat(eq(jobId), eq(token), any(), any());
     }
 
     @Test
     void startPublishesTheFileCountAndOpensAFreshWindow() {
         AdvancingClock clock = new AdvancingClock(NOW);
         clock.advance(Duration.ofSeconds(30));
-        IndexingProgressTracker tracker = new IndexingProgressTracker(jobs, jobId, clock, INTERVAL);
+        IndexingProgressTracker tracker = new IndexingProgressTracker(jobs, jobId, token, clock, INTERVAL);
         clock.advance(Duration.ofSeconds(30));
 
         tracker.start(2);
@@ -76,14 +77,14 @@ class IndexingProgressTrackerTest {
 
         // Without the reset, the 60s spent claiming and loading the repository would make the
         // very first file look overdue for a write.
-        verify(jobs).heartbeat(jobId, IndexingProgress.started(2), NOW.plusSeconds(60));
-        verify(jobs, times(1)).heartbeat(eq(jobId), any(), any());
+        verify(jobs).heartbeat(jobId, token, IndexingProgress.started(2), NOW.plusSeconds(60));
+        verify(jobs, times(1)).heartbeat(eq(jobId), eq(token), any(), any());
     }
 
     @Test
     void reportsTheContextPassSoAWorkingJobIsNotMistakenForAStuckOne() {
         AdvancingClock clock = new AdvancingClock(NOW);
-        IndexingProgressTracker tracker = new IndexingProgressTracker(jobs, jobId, clock, INTERVAL);
+        IndexingProgressTracker tracker = new IndexingProgressTracker(jobs, jobId, token, clock, INTERVAL);
 
         tracker.start(10);
         tracker.startContext(3);
@@ -95,15 +96,15 @@ class IndexingProgressTrackerTest {
         // Every file counter is still zero here, so the context total and its progress are the
         // only evidence that the job is doing anything at all.
         assertThat(tracker.current()).isEqualTo(new IndexingProgress(10, 0, 0, 0, 0, 0, 3, 3));
-        verify(jobs).heartbeat(jobId, new IndexingProgress(10, 0, 0, 0, 0, 0, 3, 0), NOW);
+        verify(jobs).heartbeat(jobId, token, new IndexingProgress(10, 0, 0, 0, 0, 0, 3, 0), NOW);
         verify(jobs).heartbeat(
-                jobId, new IndexingProgress(10, 0, 0, 0, 0, 0, 3, 2), NOW.plusSeconds(2));
+                jobId, token, new IndexingProgress(10, 0, 0, 0, 0, 0, 3, 2), NOW.plusSeconds(2));
     }
 
     @Test
     void countsExcludedFilesApartFromTheFilesItIndexes() {
         AdvancingClock clock = new AdvancingClock(NOW);
-        IndexingProgressTracker tracker = new IndexingProgressTracker(jobs, jobId, clock, INTERVAL);
+        IndexingProgressTracker tracker = new IndexingProgressTracker(jobs, jobId, token, clock, INTERVAL);
 
         tracker.start(4);
         tracker.exclude(120);
@@ -116,8 +117,8 @@ class IndexingProgressTrackerTest {
     @Test
     void endsTheRunAsSoonAsAHeartbeatReportsACancellation() {
         AdvancingClock clock = new AdvancingClock(NOW);
-        when(jobs.heartbeat(eq(jobId), any(), any())).thenReturn(false, true);
-        IndexingProgressTracker tracker = new IndexingProgressTracker(jobs, jobId, clock, INTERVAL);
+        when(jobs.heartbeat(eq(jobId), eq(token), any(), any())).thenReturn(false, true);
+        IndexingProgressTracker tracker = new IndexingProgressTracker(jobs, jobId, token, clock, INTERVAL);
 
         tracker.start(10);
         clock.advance(INTERVAL);
@@ -126,7 +127,7 @@ class IndexingProgressTrackerTest {
         // noticed: the counters reached so far are written, then the run unwinds.
         assertThatThrownBy(() -> tracker.advance(IndexingProgress::processed))
                 .isInstanceOf(IndexingCancelledException.class);
-        verify(jobs).heartbeat(jobId, new IndexingProgress(10, 1, 0, 0, 0), NOW.plus(INTERVAL));
+        verify(jobs).heartbeat(jobId, token, new IndexingProgress(10, 1, 0, 0, 0), NOW.plus(INTERVAL));
     }
 
     private static final class AdvancingClock extends Clock {

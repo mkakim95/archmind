@@ -26,22 +26,26 @@ final class JdbcIndexingJobLifecycleStore {
         this.frontier = frontier;
     }
 
-    void updateCommitMetadata(UUID jobId, Instant authoredAt, Instant committedAt) {
+    void updateCommitMetadata(UUID jobId, UUID claimToken, Instant authoredAt, Instant committedAt) {
         jdbc.sql("""
                         UPDATE repository_commit rc
                         SET authored_at = COALESCE(:authoredAt, authored_at),
                             committed_at = COALESCE(:committedAt, committed_at)
                         FROM indexed_commit ic
-                        JOIN indexing_job j ON j.indexed_commit_id = ic.id
+                        JOIN (SELECT indexed_commit_id, id FROM indexing_job
+                              WHERE id = :jobId AND status = 'RUNNING' AND claim_token = :token
+                                AND cancel_requested_at IS NULL AND heartbeat_at + lease_duration > clock_timestamp()
+                              FOR UPDATE) j ON j.indexed_commit_id = ic.id
                         WHERE j.id = :jobId AND rc.id = ic.commit_id
                         """)
                 .param("authoredAt", databaseTime(authoredAt), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("committedAt", databaseTime(committedAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("token", claimToken)
                 .param("jobId", jobId)
                 .update();
     }
 
-    boolean heartbeat(UUID jobId, IndexingProgress progress, Instant heartbeatAt) {
+    boolean heartbeat(UUID jobId, UUID claimToken, IndexingProgress progress, Instant heartbeatAt) {
         // The write is the read: the same statement that publishes progress reports whether an
         // operator asked this run to stop, so watching for a cancellation costs no extra query.
         var cancelRequested = jdbc.sql("""
@@ -56,7 +60,8 @@ final class JdbcIndexingJobLifecycleStore {
                             context_read_files = :contextRead,
                             heartbeat_at = :at,
                             updated_at = :at
-                        WHERE id = :jobId AND status = 'RUNNING'
+                        WHERE id = :jobId AND status = 'RUNNING' AND claim_token = :token
+                          AND heartbeat_at + lease_duration > clock_timestamp()
                         RETURNING cancel_requested_at IS NOT NULL AS cancel_requested
                         """)
                 .param("total", progress.totalFiles())
@@ -68,6 +73,7 @@ final class JdbcIndexingJobLifecycleStore {
                 .param("contextTotal", progress.contextTotalFiles())
                 .param("contextRead", progress.contextReadFiles())
                 .param("at", databaseTime(heartbeatAt))
+                .param("token", claimToken)
                 .param("jobId", jobId)
                 .query(Boolean.class)
                 .optional();
@@ -82,7 +88,7 @@ final class JdbcIndexingJobLifecycleStore {
      * still in the index, and hiding how far it came would only make the partial state harder to
      * reason about.
      */
-    void markCancelled(UUID jobId, IndexingProgress progress, Instant transitionedAt) {
+    void markCancelled(UUID jobId, UUID claimToken, IndexingProgress progress, Instant transitionedAt) {
         int updated = jdbc.sql("""
                         UPDATE indexing_job
                         SET status = 'CANCELLED',
@@ -101,7 +107,8 @@ final class JdbcIndexingJobLifecycleStore {
                             failure_detail = CASE WHEN last_error = :legacy THEN :legacy END,
                             cancel_requested_at = COALESCE(cancel_requested_at, :at),
                             updated_at = :at
-                        WHERE id = :jobId AND status = 'RUNNING'
+                        WHERE id = :jobId AND status = 'RUNNING' AND claim_token = :token
+                          AND heartbeat_at + lease_duration > clock_timestamp()
                         """)
                 .param("total", progress.totalFiles())
                 .param("processed", progress.processedFiles())
@@ -114,6 +121,7 @@ final class JdbcIndexingJobLifecycleStore {
                 .param("legacy", LEGACY_REINDEX_REQUIRED)
                 .param("reason", CANCELLATION_REASON)
                 .param("at", databaseTime(transitionedAt))
+                .param("token", claimToken)
                 .param("jobId", jobId)
                 .update();
         requireOne(updated, jobId, "cancel");
@@ -167,13 +175,13 @@ final class JdbcIndexingJobLifecycleStore {
     }
 
     void markRetryable(
-            UUID jobId,
+            UUID jobId, UUID claimToken,
             IndexingProgress progress,
             Instant availableAt,
             IndexingFailure failure,
             Instant transitionedAt) {
         updateTerminalLike(
-                jobId,
+                jobId, claimToken,
                 progress,
                 IndexingJobStatus.RETRYABLE,
                 availableAt,
@@ -183,12 +191,12 @@ final class JdbcIndexingJobLifecycleStore {
     }
 
     void markFailed(
-            UUID jobId,
+            UUID jobId, UUID claimToken,
             IndexingProgress progress,
             IndexingFailure failure,
             Instant transitionedAt) {
         updateTerminalLike(
-                jobId,
+                jobId, claimToken,
                 progress,
                 IndexingJobStatus.FAILED,
                 null,
@@ -197,9 +205,9 @@ final class JdbcIndexingJobLifecycleStore {
         updateIndexedCommit(jobId, "FAILED", transitionedAt, failure.summary(), transitionedAt);
     }
 
-    void markCompleted(UUID jobId, IndexingProgress progress, Instant transitionedAt) {
+    void markCompleted(UUID jobId, UUID claimToken, IndexingProgress progress, Instant transitionedAt) {
         // The final heartbeat persists all eight counters and holds the row lock until commit.
-        if (heartbeat(jobId, progress, transitionedAt)) {
+        if (heartbeat(jobId, claimToken, progress, transitionedAt)) {
             throw new IndexingCancelledException("indexing job " + jobId + " was cancelled");
         }
         frontier.advance(jobId, transitionedAt);
@@ -209,7 +217,7 @@ final class JdbcIndexingJobLifecycleStore {
                             claim_at = NULL, heartbeat_at = NULL, last_error = NULL, failure_detail = NULL
                         FROM indexed_commit target_commit
                         WHERE target.id = :jobId
-                          AND target.status = 'RUNNING'
+                          AND target.status = 'RUNNING' AND target.claim_token = :token
                           AND target_commit.id = target.indexed_commit_id
                           AND NOT EXISTS (
                               SELECT 1
@@ -224,6 +232,7 @@ final class JdbcIndexingJobLifecycleStore {
                           )
                         """)
                 .param("at", databaseTime(transitionedAt))
+                .param("token", claimToken)
                 .param("jobId", jobId)
                 .update();
         requireOne(updated, jobId, "complete");
@@ -231,7 +240,7 @@ final class JdbcIndexingJobLifecycleStore {
     }
 
     private void updateTerminalLike(
-            UUID jobId,
+            UUID jobId, UUID claimToken,
             IndexingProgress progress,
             IndexingJobStatus status,
             Instant availableAt,
@@ -259,7 +268,8 @@ final class JdbcIndexingJobLifecycleStore {
                                 ELSE :failureDetail END,
                             heartbeat_at = :at,
                             updated_at = :at
-                        WHERE id = :jobId AND status = 'RUNNING'
+                        WHERE id = :jobId AND status = 'RUNNING' AND claim_token = :token
+                          AND heartbeat_at + lease_duration > clock_timestamp()
                         """)
                 .param("status", status.name())
                 .param("total", progress.totalFiles())
@@ -275,6 +285,7 @@ final class JdbcIndexingJobLifecycleStore {
                 .param("failureSummary", failure == null ? null : failure.summary(), Types.VARCHAR)
                 .param("failureDetail", failure == null ? null : failure.detail(), Types.VARCHAR)
                 .param("at", databaseTime(transitionedAt))
+                .param("token", claimToken)
                 .param("jobId", jobId)
                 .update();
         requireOne(updated, jobId, status.name().toLowerCase());
@@ -286,6 +297,7 @@ final class JdbcIndexingJobLifecycleStore {
             Instant completedAt,
             String error,
             Instant transitionedAt) {
+        jdbc.sql("DELETE FROM index_stage WHERE job_id = :id").param("id", jobId).update();
         int updated = jdbc.sql("""
                         UPDATE indexed_commit ic
                         SET status = :status,

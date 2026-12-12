@@ -75,7 +75,7 @@ class IndexingJobLifecycleTest {
         var progress = new IndexingProgress(8, 4, 1, 2, 1, 3, 2, 2);
         lifecycle.analysisCompleted(job, progress);
 
-        verify(jobs).markCompleted(job.id(), progress, NOW);
+        verify(jobs).markCompleted(job.id(), job.claimToken(), progress, NOW);
         verify(catalog).record(new IndexingStatusUpdate(
                 job.id(),
                 job.serviceId(),
@@ -117,7 +117,7 @@ class IndexingJobLifecycleTest {
         var progress = new IndexingProgress(8, 4, 1, 2, 1, 3, 2, 2);
         lifecycle.analysisCompleted(job, progress);
 
-        verify(jobs).markCompleted(job.id(), progress, NOW);
+        verify(jobs).markCompleted(job.id(), job.claimToken(), progress, NOW);
         verify(reconciliation, never()).request(any(), any(), any());
         verify(reconciliation, never()).requestAffectedBy(any(), any());
     }
@@ -229,7 +229,7 @@ class IndexingJobLifecycleTest {
                 job.availableAt(),
                 null,
                 null,
-                null);
+                null, UUID.randomUUID());
     }
 
     private static IndexingJob runningJob() {
@@ -269,6 +269,6 @@ class IndexingJobLifecycleTest {
                 NOW.minusSeconds(60),
                 null,
                 null,
-                null);
+                null, UUID.randomUUID());
     }
 }
