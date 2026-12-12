@@ -34,6 +34,44 @@ afterEach(() => {
 })
 
 describe('OperationsView', () => {
+  const current = { ...service, headStatus: 'CURRENT', latestAttemptStatus: 'COMPLETED', reasons: [] }
+
+  it('filters this page by issues without hiding navigation or flagging routine progress', async () => {
+    const items = [
+      current, { ...current, headStatus: 'CATCHING_UP', projectionStatus: 'PENDING', reasons: ['VECTOR_PENDING'] },
+      { ...current, reasons: ['VECTOR_FAILED'], embeddingCoverage: { ...current.embeddingCoverage, enabled: false } },
+      { ...current, headStatus: 'UNKNOWN' }, { ...current, headStatus: 'DRIFTED' },
+      { ...current, projectionStatus: 'FAILED' }, { ...current, projectionStatus: 'REINDEX_REQUIRED' },
+      ...['LEASE_EXPIRED', 'BLOCKED_PREDECESSOR', 'ATTEMPT_FAILED', 'VECTOR_FAILED'].map(reason =>
+        ({ ...current, reasons: [reason] })),
+    ].map((row, i) => ({ ...row, serviceId: String(i), serviceName: 'service-' + i }))
+    const wrapper = await render({ ...page, items })
+    const filter = wrapper.get('[data-test=attention]')
+    expect(filter.text()).toContain('8')
+    await filter.trigger('click')
+    expect(wrapper.findAll('article h2').map(el => el.text())).toEqual(items.slice(3).map(item => item.serviceName))
+    expect(fetchPage).toHaveBeenCalledTimes(1)
+    fetchPage.mockResolvedValueOnce(Response.json({ ...page, items: [current], hasMore: false }))
+    await wrapper.get('[data-test=next]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('No services need attention on this page')
+    expect(wrapper.get('[data-test=previous]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-test=all]').trigger('click')
+    expect(wrapper.findAll('article')).toHaveLength(1)
+  })
+
+  it('omits single-page navigation and updates the active filter after a refresh', async () => {
+    const wrapper = await render({ ...page, hasMore: false })
+    expect(wrapper.find('[data-test=next]').exists()).toBe(false)
+    await wrapper.get('[data-test=attention]').trigger('click')
+    expect(wrapper.get('article').text()).toContain('Review the failure')
+    fetchPage.mockResolvedValueOnce(Response.json({ ...page, items: [current], hasMore: false }))
+    await wrapper.get('[data-test=refresh]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test=attention]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('article').exists()).toBe(false)
+  })
+
   it.each([['en', 'Failed', 'provider'], ['ru', 'Ошибка', 'провайдер']] as const)(
     'separates publication from failed attempt and provider issues in %s',
     async (locale, failure, provider) => {

@@ -65,6 +65,62 @@ function buttonWithText(wrapper: VueWrapper, text: string) {
 }
 
 describe('ServicesView', () => {
+  it('counts statuses within the search and keeps a selected zero-count filter until reset', async () => {
+    vi.mocked(listServices).mockResolvedValue([
+      catalogService({ id: 'source', name: 'Source', repositoryUrl: 'https://example.org/resources/source' }),
+      catalogService({ id: 'api', name: 'Resource API', lastIndexingStatus: 'FAILED' }),
+      catalogService({ id: 'consumer', name: 'Consumer', lastIndexingStatus: 'FAILED' }),
+    ])
+    const wrapper = mount(ServicesView, { global })
+    await flushPromises()
+    const search = wrapper.get('input[type=search]')
+    const failed = wrapper.get('.catalog-statuses button[value=FAILED]')
+    await search.setValue('resource')
+    expect(failed.text()).toContain('1')
+    await failed.trigger('click')
+    expect(wrapper.get('.catalog-results [role=status]').text()).toContain('1 of 3')
+    await search.setValue('/resources/')
+    expect(failed.attributes('aria-pressed')).toBe('true')
+    expect(failed.text()).toContain('0')
+    expect(wrapper.findAll('.service-card')).toHaveLength(0)
+    await search.setValue('api')
+    await buttonWithText(wrapper, 'Reset filters').trigger('click')
+    expect(search.element).toHaveProperty('value', '')
+    expect(failed.attributes('aria-pressed')).toBe('false')
+    expect(failed.text()).toContain('2')
+    expect(wrapper.findAll('.service-card')).toHaveLength(3)
+  })
+
+  it('keeps the expanded catalog visible during a manual refresh', async () => {
+    const refresh = deferred<CatalogService[]>()
+    vi.mocked(listServices).mockResolvedValueOnce([catalogService()]).mockReturnValueOnce(refresh.promise)
+    const wrapper = mount(ServicesView, { global })
+    await flushPromises()
+    await wrapper.get('.service-card__toggle').trigger('click')
+    await wrapper.get('.catalog-refresh').trigger('click')
+    expect(wrapper.get('.service-card__toggle').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('.catalog-refresh').element).toHaveProperty('disabled', true)
+    refresh.resolve([catalogService({ name: 'Updated' })])
+    await flushPromises()
+    expect(wrapper.get('.service-card__name').text()).toBe('Updated')
+    expect(wrapper.get('.service-card__toggle').attributes('aria-expanded')).toBe('true')
+  })
+
+  it('focuses the first invalid registration field when saving from the footer', async () => {
+    vi.mocked(listServices).mockResolvedValue([])
+    const wrapper = mount(ServicesView, { global, attachTo: document.body })
+    await flushPromises()
+    await buttonWithText(wrapper, 'Register first service').trigger('click')
+    const form = wrapper.get('form.service-form')
+    await form.get('input[name=name]').setValue('Source')
+    const submit = form.get<HTMLButtonElement>('button[type=submit]')
+    submit.element.focus()
+    await form.trigger('submit')
+    await flushPromises()
+    expect(document.activeElement).toBe(form.get('input[name=repositoryUrl]').element)
+    expect(createService).not.toHaveBeenCalled()
+  })
+
   it('filters the catalog by indexing status and restores the full list', async () => {
     vi.mocked(listServices).mockResolvedValue([catalogService(), catalogService({
       id: 'failed', name: 'Consumer', lastIndexingStatus: 'FAILED',
@@ -482,6 +538,20 @@ describe('ServicesView', () => {
     }
   })
 
+  it('brings a save error into focus when the server returns no field errors', async () => {
+    vi.mocked(listServices).mockResolvedValue([])
+    vi.mocked(createService).mockRejectedValueOnce(new Error('Repository unavailable'))
+    const wrapper = mount(ServicesView, { global, attachTo: document.body })
+    await flushPromises()
+    await buttonWithText(wrapper, 'Register first service').trigger('click')
+    const form = wrapper.get('form.service-form')
+    await form.get('input[name=name]').setValue('Source')
+    await form.get('input[name=repositoryUrl]').setValue('https://example.org/source')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(document.activeElement).toBe(form.get('[role=alert]').element)
+  })
+
   it('renders backend validation messages beside the rejected fields', async () => {
     vi.mocked(listServices).mockResolvedValue([])
     vi.mocked(createService).mockRejectedValue(
@@ -490,7 +560,7 @@ describe('ServicesView', () => {
         indexedBranch: 'The branch does not exist in GitLab.',
       }),
     )
-    const wrapper = mount(ServicesView, { global })
+    const wrapper = mount(ServicesView, { global, attachTo: document.body })
     await flushPromises()
 
     await buttonWithText(wrapper, 'Register first service').trigger('click')
@@ -508,6 +578,7 @@ describe('ServicesView', () => {
     expect(wrapper.text()).toContain('The branch does not exist in GitLab.')
     expect(form.get('input[name="name"]').attributes('aria-invalid')).toBe('true')
     expect(form.get('input[name="indexedBranch"]').attributes('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(form.get('input[name=name]').element)
   })
 
   it('registers a GitHub repository and lets the backend resolve its project id', async () => {
@@ -616,7 +687,8 @@ describe('ServicesView', () => {
     await flushPromises()
 
     const platformRow = groupRow(wrapper, 'Platform')
-    expect(platformRow.text()).toContain('1 services')
+    expect(platformRow.get('.group-node__counts').text()).toContain('1 service')
+    expect(platformRow.get('.group-node__counts').text()).not.toContain('1 services')
     expect(groupRow(wrapper, 'Billing').text()).toContain('platform/billing')
     expect(platformRow.get('.group-node__body').findAll('.service-card')).toHaveLength(1)
     expect(wrapper.get('.ungrouped-block').text()).toContain('Legacy')

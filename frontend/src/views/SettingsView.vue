@@ -26,6 +26,7 @@ const loadingModels = ref(false)
 const formError = ref('')
 const fieldErrors = ref<Record<string, string>>({})
 const notice = ref('')
+const modelFeedback = ref(false)
 const models = ref<string[]>([])
 const testResult = ref<TestLlmSettingsResponse | null>(null)
 
@@ -92,6 +93,8 @@ async function testConnection(request: UpdateLlmSettingsRequest, adminToken: str
 async function loadModels(request: UpdateLlmSettingsRequest, adminToken: string) {
   loadingModels.value = true
   clearActionFeedback()
+  modelFeedback.value = true
+  models.value = []
   try {
     const response = await listLlmModels(request, adminToken)
     models.value = [...new Set(response.models.map((model) => model.trim()).filter(Boolean))]
@@ -110,8 +113,13 @@ function providerChanged() {
 }
 
 function clearActionFeedback() {
-  formError.value = ''
   fieldErrors.value = {}
+  clearResult()
+}
+
+function clearResult() {
+  modelFeedback.value = false
+  formError.value = ''
   notice.value = ''
   testResult.value = null
 }
@@ -161,13 +169,8 @@ function statusTone(status: string): string {
 </script>
 
 <template>
-  <section class="page-section" aria-labelledby="settings-title">
-    <div class="page-heading">
-      <div>
-        <h1 id="settings-title">{{ t('settings.title') }}</h1>
-        <p class="page-intro">{{ t('settings.description') }}</p>
-      </div>
-    </div>
+  <section class="page-section model-settings" aria-labelledby="settings-title">
+    <h1 id="settings-title">{{ t('settings.title') }}</h1>
 
     <div v-if="loading" class="loading-panel" role="status">
       <span class="large-spinner" aria-hidden="true"></span>
@@ -184,34 +187,14 @@ function statusTone(status: string): string {
     </div>
 
     <template v-else-if="settings">
-      <div class="settings-overview" :aria-label="t('settings.summaryAria')">
-        <div>
-          <span>{{ t('settings.currentProvider') }}</span>
-          <strong>{{ selectedProviderName }}</strong>
-        </div>
-        <div>
-          <span>{{ t('settings.runtimeStatus') }}</span>
-          <strong class="settings-status" :class="`settings-status--${statusTone(settings.status)}`">
-            <span aria-hidden="true"></span>
-            {{ statusLabel(settings.status) }}
-          </strong>
-        </div>
-        <div>
-          <span>{{ t('settings.lastUpdated') }}</span>
-          <strong>{{ formatDateTime(settings.updatedAt) }}</strong>
-        </div>
-        <div>
-          <span>{{ t('settings.writeProtection') }}</span>
-          <strong>
-            {{
-              settings.writeProtection === 'TOKEN_REQUIRED'
-                ? t('settings.tokenRequired')
-                : settings.writeProtection === 'LOOPBACK_ONLY'
-                  ? t('settings.loopbackOnly')
-                  : t('settings.writeDisabled')
-            }}
-          </strong>
-        </div>
+      <div class="settings-overview" role="group" :aria-label="t('settings.summaryAria')">
+        <span>{{ t('settings.summaryAria') }}</span>
+        <strong>{{ selectedProviderName }}</strong>
+        <strong class="settings-status" :class="`settings-status--${statusTone(settings.status)}`">
+          <span aria-hidden="true"></span>
+          {{ statusLabel(settings.status) }}
+        </strong>
+        <span class="settings-updated">{{ t('settings.lastUpdated') }} {{ formatDateTime(settings.updatedAt) }}</span>
       </div>
 
       <p
@@ -228,22 +211,6 @@ function statusTone(status: string): string {
       >
         {{ t('settings.secretStorageUnavailable') }}
       </p>
-      <p v-if="notice" class="success-banner" role="status">{{ notice }}</p>
-      <p
-        v-if="testResult"
-        class="settings-test-result"
-        :class="testResult.ok ? 'success-banner' : 'error-banner'"
-        :role="testResult.ok ? 'status' : 'alert'"
-      >
-        <strong>
-          {{ testResult.ok ? t('settings.testSucceeded') : t('settings.testFailed') }}
-        </strong>
-        <span>{{ testResult.message }}</span>
-        <span v-if="testResult.ok">
-          {{ t('settings.testLatency', { millis: testResult.latencyMillis }) }}
-        </span>
-      </p>
-
       <div v-if="!settings.providers.length" class="empty-panel">
         <span class="empty-panel__icon" aria-hidden="true">⌁</span>
         <h2>{{ t('settings.noProviders') }}</h2>
@@ -257,13 +224,36 @@ function statusTone(status: string): string {
         :saving="saving"
         :testing="testing"
         :loading-models="loadingModels"
-        :error-message="formError"
         :field-errors="fieldErrors"
         @submit="save"
         @test="testConnection"
         @models="loadModels"
         @provider-change="providerChanged"
-      />
+        @edit="clearResult"
+      >
+        <template #model-feedback>
+          <small v-if="modelFeedback && formError" class="field-error model-feedback" role="alert">{{ formError }}</small>
+          <small v-else-if="modelFeedback && notice" class="model-feedback" role="status">{{ notice }}</small>
+        </template>
+        <template #feedback>
+          <p v-if="!modelFeedback && formError" class="form-alert" role="alert">{{ formError }}</p>
+          <p v-if="!modelFeedback && notice" class="success-banner" role="status">{{ notice }}</p>
+          <p
+            v-if="testResult"
+            class="settings-test-result"
+            :class="testResult.ok ? 'success-banner' : 'error-banner'"
+            :role="testResult.ok ? 'status' : 'alert'"
+          >
+            <strong>
+              {{ testResult.ok ? t('settings.testSucceeded') : t('settings.testFailed') }}
+            </strong>
+            <span>{{ testResult.message }}</span>
+            <span v-if="testResult.ok">
+              {{ t('settings.testLatency', { millis: testResult.latencyMillis }) }}
+            </span>
+          </p>
+        </template>
+      </LlmSettingsForm>
     </template>
   </section>
 </template>

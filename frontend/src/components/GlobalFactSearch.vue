@@ -184,7 +184,7 @@ function step(event: KeyboardEvent, direction: number) {
 </template>
 
 <style scoped>
-.fact-search-trigger { gap: .5rem; min-height: 2.1rem; padding: .35rem .7rem; border: 1px solid var(--line-frame); background: var(--panel); color: var(--text); white-space: nowrap; }
+.fact-search-trigger { gap: .5rem; min-height: 2.1rem; padding: .35rem .7rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); white-space: nowrap; }
 .fact-search-trigger:not(:disabled):hover { border-color: var(--ink); background: var(--ink); color: var(--ink-inv); }
 .fact-search-trigger:not(:disabled):hover kbd { border-color: color-mix(in srgb, var(--ink-inv) 40%, transparent); color: var(--ink-inv); background: transparent; }
 kbd { display: inline-flex; align-items: center; padding: .12rem .36rem; border: 1px solid var(--line); border-radius: 3px; font: .68rem var(--font-mono); color: var(--text-muted); background: var(--panel-soft); white-space: nowrap; line-height: 1.1; }
@@ -207,6 +207,6 @@ kbd { display: inline-flex; align-items: center; padding: .12rem .36rem; border:
 .fact-hit { display: grid; gap: .18rem; flex: 1; min-width: 0; padding: .7rem .45rem; border-radius: var(--radius-sm); text-decoration: none; color: var(--text); overflow-wrap: anywhere; transition: background var(--transition), transform var(--transition); }
 .fact-hit:hover, .fact-hit:focus-visible { background: var(--accent-soft); transform: translateX(3px); }
 .fact-search__pages { justify-content: flex-end; margin-top: .5rem; }
-@media (max-width: 480px) { .fact-search-trigger span { display: none; } }
-@media (max-width: 700px) { .fact-search-trigger kbd { display: none; } }
+@media (max-width: 600px) { .fact-search-trigger span { display: none; } }
+@media (max-width: 700px), (min-width: 1001px) and (max-width: 1120px) { .fact-search-trigger kbd { display: none; } }
 </style>

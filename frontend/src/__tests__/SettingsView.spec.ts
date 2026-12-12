@@ -161,6 +161,17 @@ describe('SettingsView', () => {
     expect(wrapper.html()).not.toContain('sk-existing')
   })
 
+  it('keeps the saved provider distinct from edits and groups authorization with actions', async () => {
+    const wrapper = await mountedSettings()
+    await wrapper.get('select[name=providerId]').setValue('ollama')
+    expect(wrapper.get('.settings-overview').text()).toContain('Saved configuration')
+    expect(wrapper.get('.settings-overview').text()).toContain('OpenAI')
+    expect(wrapper.get('#llm-provider-settings').text()).toContain('Ollama')
+    const actions = wrapper.get('.settings-actions')
+    expect(actions.find('[name=adminToken]').exists()).toBe(true)
+    expect(actions.find('button[type=submit]').exists()).toBe(true)
+  })
+
   it('keeps a blank configured secret and sends the admin token separately', async () => {
     const updated = settings({ version: 8 })
     vi.mocked(updateLlmSettings).mockResolvedValue(updated)
@@ -185,7 +196,7 @@ describe('SettingsView', () => {
       },
       'admin-token',
     )
-    expect(wrapper.text()).toContain('The model settings were saved and applied.')
+    expect(wrapper.get('.settings-actions').text()).toContain('The model settings were saved and applied.')
   })
 
   it('replaces or explicitly clears a secret instead of sending a mask', async () => {
@@ -340,6 +351,7 @@ describe('SettingsView', () => {
       wrapper.findAll<HTMLDataListElement>('datalist option').map((option) => option.attributes('value')),
     ).toEqual(['gpt-5', 'gpt-5-mini'])
 
+    expect(wrapper.get('.model-feedback').text()).toContain('Models loaded: 2')
     await wrapper.get('input[name="model"]').setValue('gpt-5')
     await buttonWithText(wrapper, 'Test connection').trigger('click')
     await flushPromises()
@@ -350,8 +362,10 @@ describe('SettingsView', () => {
       }),
       'admin-token',
     )
-    expect(wrapper.text()).toContain('The connection works.')
+    expect(wrapper.get('.settings-actions').text()).toContain('The connection works.')
     expect(wrapper.text()).toContain('Response time: 84 ms.')
+    await wrapper.get('input[name=model]').setValue('changed-model')
+    expect(wrapper.find('.settings-test-result').exists()).toBe(false)
   })
 
   it('shows nested backend field errors beside the dynamic field', async () => {

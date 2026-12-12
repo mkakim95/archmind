@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
 import type { VerifiedDiagram } from '@/api/types'
-import LandscapeViewport from '@/components/LandscapeViewport.vue'
 import EvidenceList from '@/components/EvidenceList.vue'
 import MermaidCanvas from '@/components/MermaidCanvas.vue'
 import { useI18n } from '@/i18n'
@@ -9,11 +8,9 @@ import { evidenceFor } from '@/lib/architecture'
 import type { DiagramSelection } from '@/lib/diagramSelection'
 
 const props = defineProps<{
-  explore?: boolean
   diagram: VerifiedDiagram
 }>()
 
-const ready = ref(false)
 const headingId = useId()
 const { t } = useI18n()
 const selection = ref<DiagramSelection | null>(null)
@@ -34,18 +31,17 @@ const selectedEvidence = computed(() =>
     <p v-if="diagram.truncated" class="inline-notice">
       {{ t('diagram.capped') }}
     </p>
-    <component :is="explore ? LandscapeViewport : 'div'" v-bind="explore ? { source: diagram.mermaid, ready } : {}">
+    <div>
       <MermaidCanvas
         v-model:selection="selection"
         :source="diagram.mermaid"
         :ariaLabel="ariaLabel"
-        :errorHint="explore ? undefined : t('diagram.answerStillAvailable')"
-        @ready="ready = $event"
+        :errorHint="t('diagram.answerStillAvailable')"
         :nodes="diagram.nodes"
         :edges="diagram.edges"
         :links="diagram.links"
       />
-    </component>
+    </div>
     <p class="architecture-page__hint">{{ t('diagram.selectHint') }}</p>
 
     <section v-if="selection" class="diagram-selection" aria-live="polite">

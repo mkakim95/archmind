@@ -59,10 +59,6 @@ function summaryLine(): string {
     .filter((value): value is string => Boolean(value?.trim()))
     .join(' · ')
 }
-
-function monogram(): string {
-  return props.service.name.slice(0, 2).toUpperCase()
-}
 </script>
 
 <template>
@@ -75,7 +71,6 @@ function monogram(): string {
           :title="t(expanded ? 'services.hideDetails' : 'services.showDetails')" @click="emit('toggle')">
           <span class="service-card__chevron" aria-hidden="true"></span>
         </button>
-        <span class="service-monogram" aria-hidden="true">{{ monogram() }}</span>
         <div class="service-card__identity">
           <h2 class="service-card__titleline">
             <RouterLink class="service-card__name" :to="`/services/${encodeURIComponent(service.id)}`"
@@ -89,7 +84,13 @@ function monogram(): string {
         </div>
         <span class="service-card__summary">
           <span v-if="summaryLine()">{{ summaryLine() }}</span>
-          <code class="service-card__branch">{{ service.indexedBranch }}</code>
+          <code class="service-card__branch" :title="service.indexedBranch">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="5" cy="15" r="2.25"/><circle cx="15" cy="5" r="2.25"/>
+              <path d="M5 3v10m1 0c6 0 9-2 9-6"/>
+            </svg>
+            <span>{{ service.indexedBranch }}</span>
+          </code>
         </span>
       </div>
       <StatusBadge

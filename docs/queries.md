@@ -170,7 +170,9 @@ Open **Map** to explore confirmed interactions across active services. Select a
 group to include its subgroups, then narrow the service selection or switch
 between Combined, REST, Kafka, and Data. Choose a focus service to follow one
 or two service hops in either direction. Each hop passes through a shared
-resource. Click a node or arrow to inspect its commit-pinned sources.
+resource. Select a node or arrow with a click, Enter, or Space to inspect its
+commit-pinned sources. Choose **Back to map** or press Escape in the sources
+panel to return to the same position and zoom level.
 
 Use the zoom buttons or mouse wheel to scale the map, drag or use the arrow
 keys to pan, and select **Fit** to reset the view. SVG, PNG, and Mermaid exports

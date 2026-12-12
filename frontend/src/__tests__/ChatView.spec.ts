@@ -71,6 +71,71 @@ describe('ChatView', () => {
     expect(reopened.get('input[value=orders]').element).toHaveProperty('checked', true)
   })
 
+  it('removes a service from the composer and restores only the remaining selection with the draft', async () => {
+    const wrapper = mount(ChatView, { global })
+    await flushPromises()
+    await wrapper.get('input[value=orders]').setValue(true)
+    await wrapper.get('input[value=billing]').setValue(true)
+    await wrapper.get('textarea').setValue('What endpoints are declared?')
+    await wrapper.get('form button[aria-label="Remove Billing"]').trigger('click')
+    expect(wrapper.get('input[value=billing]').element).toHaveProperty('checked', false)
+    wrapper.unmount()
+
+    const reopened = mount(ChatView, { global })
+    await flushPromises()
+    expect(reopened.get('textarea').element.value).toBe('What endpoints are declared?')
+    expect(reopened.findAll('.service-option input:checked').map(el => el.attributes('value'))).toEqual(['orders'])
+    await reopened.get('form button[aria-label="Remove Orders"]').trigger('click')
+    expect(reopened.get('button[type=submit]').element).toHaveProperty('disabled', true)
+    reopened.unmount()
+  })
+
+  it('switches between mobile panels and returns focus on Escape without losing selections', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+    const wrapper = mount(ChatView, { global, attachTo: document.body })
+    try {
+      await flushPromises()
+      const scope = wrapper.get('button[aria-controls="chat-services"]')
+      const history = wrapper.get('button[aria-controls="chat-history"]')
+      expect(wrapper.get('#chat-services').isVisible()).toBe(false)
+      await scope.trigger('click')
+      await wrapper.get('input[value=orders]').setValue(true)
+      await history.trigger('click')
+      expect(scope.attributes('aria-expanded')).toBe('false')
+      expect(wrapper.get('#chat-services').isVisible()).toBe(false)
+      expect(wrapper.get('#chat-history').isVisible()).toBe(true)
+      await wrapper.get('#chat-history').trigger('keydown', { key: 'Escape' })
+      expect(wrapper.get('#chat-history').isVisible()).toBe(false)
+      expect(document.activeElement).toBe(history.element)
+      await scope.trigger('click')
+      expect(wrapper.get('input[value=orders]').element).toHaveProperty('checked', true)
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('returns to the mobile question after editing a larger selection from the composer', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+    const wrapper = mount(ChatView, { global, attachTo: document.body })
+    try {
+      await flushPromises()
+      await wrapper.get('form .scope-add').trigger('click')
+      expect(document.activeElement).toBe(wrapper.get('input[type=search]').element)
+      await wrapper.get('.selector-actions button').trigger('click')
+      await wrapper.get('#chat-services .scope-done').trigger('click')
+      expect(wrapper.get('#chat-services').isVisible()).toBe(false)
+      expect(document.activeElement).toBe(wrapper.get('textarea').element)
+      expect(wrapper.get('form .scope-more').text()).toBe('+1')
+      await wrapper.get('form .scope-more').trigger('click')
+      expect(wrapper.get('#chat-services').isVisible()).toBe(true)
+      expect(wrapper.findAll('.service-option input:checked')).toHaveLength(2)
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('offers the catalog beside the question when there are no active services', async () => {
     vi.mocked(listServices).mockResolvedValue([])
     const wrapper = mount(ChatView, { global })

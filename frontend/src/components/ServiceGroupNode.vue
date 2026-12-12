@@ -26,10 +26,6 @@ function dismissActions() {
   actions.value?.querySelector('summary')?.focus()
   closeActions()
 }
-
-function monogram(name: string): string {
-  return name.slice(0, 1).toUpperCase()
-}
 </script>
 
 <template>
@@ -52,19 +48,21 @@ function monogram(name: string): string {
           @click="tree!.toggleGroup(node.group.id)"
         >
           <span class="service-card__chevron" aria-hidden="true"></span>
-          <span class="group-monogram" aria-hidden="true">{{ monogram(node.group.name) }}</span>
+          <svg class="group-folder" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M2 6a2 2 0 0 1 2-2h6l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" />
+          </svg>
           <span class="group-node__identity">
-            <span class="group-node__name">{{ node.group.name }}</span>
-            <span class="group-node__path">{{ node.group.path }}</span>
+            <span class="group-node__name" :title="node.group.name">{{ node.group.name }}</span>
+            <span v-if="node.group.path.toLowerCase() !== node.group.name.toLowerCase()" class="group-node__path" :title="node.group.path">{{ node.group.path }}</span>
           </span>
         </button>
       </h2>
       <span class="group-node__counts">
         <span v-if="node.children.length" class="count-pill" :title="t('groups.subgroupCount')">
-          {{ t('groups.subgroups', { count: node.children.length }) }}
+          {{ t(node.children.length === 1 ? 'groups.oneSubgroup' : 'groups.subgroups', { count: node.children.length }) }}
         </span>
         <span class="count-pill" :title="t('groups.serviceCount')">
-          {{ t('groups.services', { count: node.totalServices }) }}
+          {{ t(node.totalServices === 1 ? 'groups.oneService' : 'groups.services', { count: node.totalServices }) }}
         </span>
       </span>
       <details ref="actions" class="group-node__actions" name="catalog-group-actions"

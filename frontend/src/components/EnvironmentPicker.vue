@@ -59,7 +59,7 @@ void refresh(false)
 <template>
   <div class="picker">
     <label>
-      {{ t('env.declared') }}
+      <span :class="{ 'picker-label--default': !scoped }">{{ t('env.declared') }}</span>
       <select name="environment" :value="scoped ? scope?.environment ?? '?' : ''"
         @change="choose(($event.target as HTMLSelectElement).value)">
         <option value="">{{ t('env.default') }}</option>
@@ -72,12 +72,16 @@ void refresh(false)
         </option>
       </select>
     </label>
+    <button type="button" :disabled="loading" :aria-busy="loading"
+      :aria-label="t('env.refresh')" :title="t('env.refresh')" @click="refresh(true)">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20 5v6h-6M4 19v-6h6M4.5 9a8 8 0 0 1 15.3 1M19.5 15a8 8 0 0 1-15.3-1"/>
+      </svg>
+    </button>
     <small v-if="scope">{{ t('env.revision') }} <code>{{ scope.revision }}</code></small>
     <span v-if="scope && loaded && scope.revision !== selected?.revision" role="status">{{ t('env.stale') }}</span>
-    <span v-if="failed" role="alert">{{ t('operations.error') }}</span>
-    <button type="button" class="button button--ghost" :disabled="loading" @click="refresh(true)">
-      {{ t('common.refresh') }}
-    </button>
+    <span v-if="failed" role="alert">{{ t('env.loadError') }}</span>
   </div>
   <template v-if="scoped">
     <p v-if="!scope" role="alert">{{ t('env.invalid') }}</p>
@@ -88,8 +92,39 @@ void refresh(false)
 </template>
 
 <style scoped>
-.picker, label { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
-.picker { padding: .65rem 0; border-bottom: 1px solid var(--line); font-size: .9rem; overflow-wrap: anywhere; }
-select { max-width: 100%; background: var(--panel); color: var(--text); padding: .4rem; border: 1px solid var(--line); }
-small { color: var(--text-muted); }
+.picker, label { display: flex; align-items: center; gap: .55rem; min-width: 0; }
+.picker {
+  padding: .6rem 0; flex-wrap: wrap; border-bottom: 1px solid var(--line);
+  color: var(--text-muted); font-size: .84rem; overflow-wrap: anywhere;
+}
+label { max-width: calc(100% - 3rem); }
+select, button {
+  min-height: 2.2rem; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--panel); color: var(--text); cursor: pointer;
+  transition: border-color var(--transition), background var(--transition), color var(--transition);
+}
+select { min-width: 0; max-width: min(30rem, 50vw); padding: .35rem .55rem; text-overflow: ellipsis; }
+select:hover, button:hover { border-color: var(--accent-border); }
+button { display: grid; place-items: center; width: 2.2rem; }
+button:hover { background: var(--accent-soft); color: var(--accent); }
+button:disabled { cursor: progress; color: var(--text-muted); }
+[role=alert] { color: var(--danger-text); }
+[role=status] { color: var(--warning-text); }
+small { font-size: .8rem; }
+@media (prefers-reduced-motion: no-preference) {
+  button:disabled svg { animation: refresh .9s linear infinite; }
+}
+@keyframes refresh { to { transform: rotate(360deg); } }
+@media (max-width: 760px) {
+  .picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+  label { flex-direction: column; gap: .35rem; align-items: start; max-width: none; }
+  .picker-label--default { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  small, .picker > span { grid-column: 1 / -1; }
+  select, button { min-height: 2.45rem; }
+  select { width: 100%; max-width: 100%; font-size: 1rem; }
+  button { width: 2.45rem; }
+}
+@media (max-width: 359px) {
+  select { font-size: .87rem; padding-inline: .35rem; }
+}
 </style>

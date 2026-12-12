@@ -1,10 +1,87 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import LandscapeView from '@/views/LandscapeView.vue'
-import { t } from '@/i18n'
-import { catalogService, emptyDiagram, serviceGroup } from './fixtures'
+import { setLocale, t } from '@/i18n'
+import { catalogService, emptyDiagram, serviceGroup, sourceEvidence } from './fixtures'
+
+vi.mock('mermaid', () => ({
+  default: {
+    initialize() {},
+    async parse() {},
+    async render() {
+      return { svg: '<svg xmlns="http://www.w3.org/2000/svg"><g class="node" id="flowchart-n_a-0"/></svg>' }
+    },
+  },
+}))
 
 afterEach(() => vi.unstubAllGlobals())
+
+async function openMap() {
+  const diagram = emptyDiagram({
+    nodes: [{ id: 'node:a', serviceId: 'source', type: 'SERVICE', label: 'Source', evidenceIds: ['source-id'] }],
+    evidence: [sourceEvidence({ id: 'source-id', filePath: 'src/Resource.java' }),
+      sourceEvidence({ id: 'other-id', filePath: 'src/Other.java' })],
+  })
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === 'api/services') return Response.json([catalogService({ id: 'source', name: 'Source' })])
+    if (url === 'api/service-groups') return Response.json([])
+    return Response.json(diagram)
+  })
+  const wrapper = mount(LandscapeView, { attachTo: document.body })
+  await flushPromises()
+  return wrapper
+}
+
+it('shows only the selected evidence and returns to the same zoomed node on Escape', async () => {
+  const wrapper = await openMap()
+  await wrapper.get('button[aria-label="Zoom in"]').trigger('click')
+  const node = wrapper.get('.mermaid-host .node')
+  await node.trigger('keydown', { key: 'Enter' })
+  await flushPromises()
+  const panel = wrapper.get('.map-evidence')
+  expect(panel.text()).toContain('src/Resource.java')
+  expect(panel.text()).not.toContain('src/Other.java')
+  expect(panel.get('.source-link').attributes('href')).toBe(sourceEvidence().url)
+  expect(document.activeElement).toBe(panel.get('button').element)
+  await panel.trigger('keydown', { key: 'Escape' })
+  await flushPromises()
+  expect(wrapper.find('.map-evidence').exists()).toBe(false)
+  expect(document.activeElement).toBe(node.element)
+  expect(wrapper.get('output').text()).toBe('125%')
+})
+
+it('lets keyboard users dismiss the export choices and return focus to the trigger', async () => {
+  const wrapper = await openMap()
+  const menu = wrapper.get('.map-export')
+  const trigger = menu.get('summary')
+  await trigger.trigger('click')
+  expect(menu.element).toHaveProperty('open', true)
+  expect(menu.findAll('button').map(button => button.text())).toEqual(['SVG', 'PNG', 'Mermaid'])
+  await menu.get('button').trigger('keydown', { key: 'Escape' })
+  expect(menu.element).toHaveProperty('open', false)
+  expect(document.activeElement).toBe(trigger.element)
+})
+
+it('translates the layer labels and legend without changing the API layer values', async () => {
+  setLocale('ru', false)
+  const wrapper = await openMap()
+  expect(wrapper.get('button[value=DATA]').text()).toBe('Данные')
+  expect(wrapper.get('.map-legend').text()).toContain('Сервис')
+  expect(wrapper.get('.map-legend').text()).toContain('Хранилище')
+})
+
+it('closes mobile filters on Escape without losing search or selection', async () => {
+  const wrapper = await openMap()
+  const toggle = wrapper.get('.map-filters__mobile-toggle')
+  await toggle.trigger('click')
+  await wrapper.get('input[type=search]').setValue('sou')
+  await wrapper.get('input[type=search]').trigger('keydown', { key: 'Escape' })
+  expect(toggle.attributes('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(toggle.element)
+  await toggle.trigger('click')
+  expect(wrapper.get('input[type=search]').element).toHaveProperty('value', 'sou')
+  expect(wrapper.findAll('input:checked')).toHaveLength(1)
+})
 
 it('uses active services from the selected subtree and resets an excluded focus', async () => {
   const requests: Record<string, unknown>[] = []
@@ -25,6 +102,7 @@ it('uses active services from the selected subtree and resets an excluded focus'
   const wrapper = mount(LandscapeView)
   await flushPromises()
   expect(requests.at(-1)).toMatchObject({ serviceIds: ['a', 'b'], type: 'COMBINED' })
+  expect(wrapper.find('select[name="depth"]').exists()).toBe(false)
   await wrapper.get('select[name="focus"]').setValue('b')
   await wrapper.get('select[name="depth"]').setValue('2')
   await wrapper.get('button[value="REST"]').trigger('click')
@@ -32,7 +110,8 @@ it('uses active services from the selected subtree and resets an excluded focus'
   expect(requests.at(-1)).toMatchObject({ focusServiceId: 'b', depth: 2, type: 'REST' })
   await wrapper.get('select[name="group"]').setValue('root')
   await flushPromises()
-  expect(requests.at(-1)).toMatchObject({ serviceIds: ['a'], focusServiceId: null })
+  expect(requests.at(-1)).toMatchObject({ serviceIds: ['a'], focusServiceId: null, depth: 1 })
+  expect(wrapper.find('select[name="depth"]').exists()).toBe(false)
   wrapper.unmount()
 })
 

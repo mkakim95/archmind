@@ -58,12 +58,14 @@ async function leave() {
         <RouterLink
           :to="destination('/chat')"
           :class="{ 'router-link-active': route.path?.startsWith('/chat') }"
+          :aria-current="route.path?.startsWith('/chat') ? 'page' : undefined"
         >
           {{ t('app.chat') }}
         </RouterLink>
         <RouterLink
           :to="destination('/services')"
           :class="{ 'router-link-active': route.path?.startsWith('/services') }"
+          :aria-current="route.path?.startsWith('/services') ? 'page' : undefined"
         >
           {{ t('app.services') }}
         </RouterLink>
@@ -79,9 +81,15 @@ async function leave() {
           class="button button--ghost sign-out"
           type="button"
           :disabled="signingOut"
+          :title="t('app.signOut')"
+          :aria-label="t('app.signOut')"
           @click="leave"
         >
-          {{ t('app.signOut') }}
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 4H4v16h6m5-13 5 5-5 5m5-5H9" />
+          </svg>
+          <span>{{ t('app.signOut') }}</span>
         </button>
         <RouterLink
           class="settings-link"
@@ -113,7 +121,3 @@ async function leave() {
     </main>
   </div>
 </template>
-
-<style scoped>
-.app-header nav { flex-wrap: wrap; }
-</style>

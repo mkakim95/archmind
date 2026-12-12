@@ -33,7 +33,7 @@ import type {
 } from '@/api/types'
 import { useBoundedPoll } from '@/composables/useBoundedPoll'
 import { useI18n } from '@/i18n'
-import { statusLabel } from '@/lib/format'
+import { statusLabel, statusTone } from '@/lib/format'
 import { buildCatalogTree } from '@/lib/groups'
 
 const { t } = useI18n()
@@ -89,16 +89,25 @@ const searchQuery = ref(position?.query ?? '')
 const query = computed(() => searchQuery.value.trim().toLowerCase())
 const filtering = computed(() => Boolean(query.value || statusFilter.value))
 const filtersOpen = ref(false)
+const searchField = ref<HTMLInputElement>()
+const searchMatches = computed(() => query.value
+  ? services.value.filter(service => service.name.toLowerCase().includes(query.value)
+    || service.repositoryUrl.toLowerCase().includes(query.value))
+  : services.value,
+)
 
 function resetFilters() {
   searchQuery.value = ''
   statusFilter.value = null
+  filtersOpen.value = false
+  searchField.value?.focus()
 }
 
 const statusCounts = computed(() => {
   const counts = new Map<CatalogIndexingStatus, number>()
-  for (const service of services.value) {
-    const status = service.lastIndexingStatus
+  // Keep the controls stable as the user types, even for a selected status with no matches.
+  for (const service of services.value) counts.set(service.lastIndexingStatus, 0)
+  for (const { lastIndexingStatus: status } of searchMatches.value) {
     counts.set(status, (counts.get(status) ?? 0) + 1)
   }
   return counts
@@ -109,10 +118,9 @@ watch(statusCounts, counts => {
 const tree = computed(() => {
   if (!filtering.value) return buildCatalogTree(groups.value, services.value)
   // Show matches even when their parent group is collapsed.
-  const matches = services.value.filter(service =>
-    (!statusFilter.value || service.lastIndexingStatus === statusFilter.value) &&
-    (service.name.toLowerCase().includes(query.value) || service.repositoryUrl.toLowerCase().includes(query.value)),
-  )
+  const matches = statusFilter.value
+    ? searchMatches.value.filter(service => service.lastIndexingStatus === statusFilter.value)
+    : searchMatches.value
   return { roots: [], ungrouped: matches }
 })
 const activeJobs = ref<IndexingJob[]>([])
@@ -539,58 +547,60 @@ function errorMessage(error: unknown, fallback: string): string {
 
 <template>
   <section class="page-section services-page" aria-labelledby="services-title">
-    <div class="page-heading">
-      <div>
-        <h1 id="services-title">{{ t('services.title') }}</h1>
-        <p class="page-intro">{{ t('services.description') }}</p>
+    <header class="catalog-heading">
+      <h1 id="services-title">{{ t('services.title') }}</h1>
+      <div class="catalog-summary" role="group" :aria-label="t('services.summaryAria')">
+        <div><strong><OdometerNumber :value="services.length" /></strong><span>{{ t('services.total') }}</span></div>
+        <div><strong><OdometerNumber :value="groups.length" /></strong><span>{{ t('groups.total') }}</span></div>
+        <div><strong><OdometerNumber :value="activeCount" /></strong><span>{{ t('services.activeInChat') }}</span></div>
       </div>
-      <div class="page-heading__actions">
+      <div class="catalog-actions">
         <RouterLink v-if="session?.discoveryAdmin" class="button button--ghost" to="/services/discovery">
           {{ t('discovery.title') }}
         </RouterLink>
-        <button class="button button--ghost" type="button" @click="openCreateGroup">
-          <span aria-hidden="true">＋</span>
+        <button class="button button--secondary" type="button" @click="openCreateGroup">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5h7l2 3h9v11zM12 11v5m-2.5-2.5h5" /></svg>
           {{ t('groups.newGroup') }}
         </button>
-        <button class="button button--primary" type="button" @click="openCreate">
-          <span aria-hidden="true">＋</span>
-          {{ t('services.register') }}
-        </button>
       </div>
-    </div>
+      <button class="button button--primary catalog-register" type="button" @click="openCreate">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        {{ t('services.register') }}
+      </button>
+    </header>
 
-    <div class="catalog-summary" :aria-label="t('services.summaryAria')">
-      <div>
-        <strong><OdometerNumber :value="services.length" /></strong>
-        <span>{{ t('services.total') }}</span>
-      </div>
-      <div>
-        <strong><OdometerNumber :value="groups.length" /></strong>
-        <span>{{ t('groups.total') }}</span>
-      </div>
-      <div>
-        <strong><OdometerNumber :value="activeCount" /></strong>
-        <span>{{ t('services.activeInChat') }}</span>
-      </div>
-      <button class="text-button catalog-refresh" type="button" :disabled="loading"
+    <div class="catalog-tools">
+      <template v-if="services.length">
+        <div class="catalog-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input ref="searchField" v-model="searchQuery" type="search" :aria-label="t('services.search')"
+            :placeholder="t('services.searchPlaceholder')" />
+        </div>
+        <button class="button button--ghost catalog-filter-toggle" type="button"
+          :aria-label="t('services.filters')" :title="t('services.filters')"
+          aria-controls="catalog-statuses" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M6 12h12M9 18h6"/></svg>
+          <span>{{ t('services.filters') }}</span>
+        </button>
+        <div :class="{ 'catalog-statuses--open': filtersOpen }" id="catalog-statuses" class="catalog-statuses"
+          role="group" :aria-label="t('details.indexingStatus')">
+          <button v-for="[status, count] in statusCounts" :key="status" type="button"
+            :value="status" :aria-pressed="statusFilter === status" :disabled="!count && statusFilter !== status"
+            @click="statusFilter = statusFilter === status ? null : status">
+            <span class="catalog-dot" :class="'catalog-dot--' + statusTone(status)" aria-hidden="true"></span>
+            {{ statusLabel(status) }} <span class="catalog-count">{{ count }}</span>
+          </button>
+        </div>
+      </template>
+      <button class="catalog-refresh" type="button" :disabled="loading" :aria-busy="loading"
         :aria-label="t('services.refreshCatalog')" :title="t('services.refreshCatalog')" @click="load">
-        <span aria-hidden="true">↻</span><span>{{ t('services.refreshCatalog') }}</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6M20 10a8 8 0 0 0-15-2M4 14a8 8 0 0 0 15 2"/></svg>
+        <span v-if="!services.length">{{ t('services.refreshCatalog') }}</span>
       </button>
-    </div>
-
-    <div v-if="services.length" class="catalog-tools">
-      <input v-model="searchQuery" type="search" :aria-label="t('services.search')"
-        :placeholder="t('services.searchPlaceholder')" />
-      <button class="button button--ghost catalog-filter-toggle" type="button"
-        aria-controls="catalog-statuses" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen">
-        {{ t('services.filters') }}<template v-if="statusFilter"> · {{ statusLabel(statusFilter) }}</template>
-      </button>
-      <div :class="{ 'catalog-statuses--open': filtersOpen }" id="catalog-statuses" class="catalog-statuses" role="group" :aria-label="t('details.indexingStatus')">
-        <button v-for="[status, count] in statusCounts" :key="status" type="button"
-          :value="status" :aria-pressed="statusFilter === status"
-          @click="statusFilter = statusFilter === status ? null : status">
-          {{ statusLabel(status) }} · {{ count }}
-        </button>
+      <div v-if="filtering" class="catalog-results">
+        <span role="status">{{ t('services.results', { count: tree.ungrouped.length, total: services.length }) }}</span>
+        <span v-if="statusFilter" class="catalog-current-status">{{ statusLabel(statusFilter) }}</span>
+        <button class="text-button" type="button" @click="resetFilters">{{ t('services.resetFilters') }}</button>
       </div>
     </div>
 
@@ -607,7 +617,7 @@ function errorMessage(error: unknown, fallback: string): string {
       </button>
     </p>
 
-    <div v-if="loading" class="loading-panel" role="status">
+    <div v-if="loading && !services.length && !groups.length" class="loading-panel" role="status">
       <span class="large-spinner" aria-hidden="true"></span>
       {{ t('services.loading') }}
     </div>
@@ -632,12 +642,9 @@ function errorMessage(error: unknown, fallback: string): string {
 
     <div v-else-if="filtering && !tree.ungrouped.length" class="empty-panel">
       <h2 role="status">{{ t('services.noMatches') }}</h2>
-      <button class="button button--secondary" type="button" @click="resetFilters">
-        {{ t('services.resetFilters') }}
-      </button>
     </div>
 
-    <div v-else class="service-grid">
+    <div v-else class="service-grid" :inert="loading" :aria-busy="loading">
       <ServiceGroupNode v-for="node in tree.roots" :key="node.group.id" :node="node" />
 
       <div v-if="tree.ungrouped.length" class="ungrouped-block">

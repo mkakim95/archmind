@@ -136,3 +136,29 @@ it('retains repository-wide behavior and clears the old chat session upon select
   expect(wrapper.text()).not.toContain('Default view')
   expect(fetchData).toHaveBeenCalledTimes(1)
 })
+
+it('identifies the current section and keeps its environment when navigating', async () => {
+  const { wrapper } = await render('/services/s/dependencies?environment=east&revision=east1',
+    Response.json(page('east')))
+  await flushPromises()
+  const active = wrapper.get('.app-header nav a[aria-current]')
+  expect(active.text()).toBe('Services')
+  expect(active.attributes('href')).toContain('/services?environment=east&revision=east1')
+  expect(wrapper.find('.fact-search-trigger').exists()).toBe(false)
+})
+
+it('names the compact refresh action and keeps the current view on a failed refresh', async () => {
+  const { wrapper } = await render('/chat', new Response(null, { status: 503 }), Response.json(environments))
+  await flushPromises()
+  const refresh = wrapper.get('.picker button')
+  expect(refresh.attributes('aria-label')).toBe('Refresh environments')
+  await refresh.trigger('click')
+  expect(refresh.attributes('aria-busy')).toBe('true')
+  await flushPromises()
+  expect(wrapper.get('.picker [role=alert]').text()).toBe('Could not load environments.')
+  expect(wrapper.text()).toContain('Default view')
+  await refresh.trigger('click')
+  await flushPromises()
+  expect(wrapper.find('.picker [role=alert]').exists()).toBe(false)
+  expect(refresh.attributes('aria-busy')).toBe('false')
+})
