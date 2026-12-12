@@ -6,6 +6,14 @@ import static org.mockito.Mockito.*;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
+import kz.kazdream.archmind.analysis.java.SpringConfigurationFileAnalyzer;
+import kz.kazdream.archmind.environment.infrastructure.EnvironmentProperties;
+import kz.kazdream.archmind.indexing.application.AnalyzerPipeline;
+import kz.kazdream.archmind.indexing.application.SingleIndexingWorker;
+import kz.kazdream.archmind.indexing.application.SourceTextFileAnalyzer;
+import kz.kazdream.archmind.indexing.application.TechnologyDetectionPipeline;
+import kz.kazdream.archmind.source.domain.SourceCommit;
+import kz.kazdream.archmind.source.domain.SourceRepositorySnapshot;
 import kz.kazdream.archmind.indexing.application.IndexPublication;
 import java.time.Duration;
 import java.time.Instant;
@@ -19,6 +27,7 @@ import kz.kazdream.archmind.indexing.domain.technology.FileTechnologyDetection;
 import kz.kazdream.archmind.indexing.infrastructure.IndexingProperties;
 import kz.kazdream.archmind.knowledge.application.port.out.KnowledgeWriteOperations;
 import kz.kazdream.archmind.linking.application.port.in.ArchitectureReconciliationRequestPort;
+import kz.kazdream.archmind.linking.infrastructure.persistence.JdbcArchitectureReconciliationQueue;
 import kz.kazdream.archmind.servicecatalog.application.ServiceCatalogService;
 import kz.kazdream.archmind.servicecatalog.infrastructure.persistence.JdbcServiceCatalogRepository;
 import kz.kazdream.archmind.source.domain.SourceProvider;
@@ -52,6 +61,48 @@ class JdbcIndexPublicationIT extends IndexDatabase {
             beans.refresh();
             return new JdbcIndexingFileStore(jdbc, mapper, beans.getBean(KnowledgeWriteOperations.class));
         }
+    }
+
+    @Test
+    void deploymentRoleChangeQuarantinesPublishedChunksAndRebuildsOnlyMetadataAtSameSha() {
+        var properties = new EnvironmentProperties(false,
+                List.of(new EnvironmentProperties.Source(SourceProvider.GITHUB, 1)), List.of());
+        var policy = new JdbcDeploymentPolicy(jdbc, jobs, properties);
+        tx.executeWithoutResult(status -> policy.afterSingletonsInstantiated());
+        assertThat(jdbc.sql("SELECT count(*) FROM active_code_chunk").query(Integer.class).single()).isZero();
+        assertThat(catalog.publishedCommitId(service)).isEmpty();
+
+        var contexts = new JdbcIndexingAnalysisContextStore(jdbc);
+        var publisher = new IndexPublication(stage, files, contexts, new JdbcIndexingTechnologySummaryStore(jdbc, mapper),
+                mapper, settings, Clock.systemUTC());
+        var actualLifecycle = new IndexingJobLifecycle(jobs, services, new JdbcArchitectureReconciliationQueue(jdbc),
+                publisher, settings);
+        var worker = new SingleIndexingWorker(actualLifecycle, jobs, files, contexts,
+                stage, mapper, null, (repository, sha) -> SourceRepositorySnapshot.streamed(
+                        new SourceCommit(sha, null, Instant.now()), List.of("src/example.txt", "application.properties"),
+                        path -> "resource.url=https://synthetic-private-value.example"),
+                new AnalyzerPipeline(List.of(new SourceTextFileAnalyzer(), new SpringConfigurationFileAnalyzer())),
+                new TechnologyDetectionPipeline(List.of()), List.of(), settings);
+        tx.executeWithoutResult(status -> assertThat(worker.runOne()).isTrue());
+        var deploymentCommit = catalog.publishedCommitId(service).orElseThrow();
+        tx.executeWithoutResult(status -> new JdbcArchitectureReconciliationQueue(jdbc)
+                .request(service, deploymentCommit, "SOURCE_REACTIVATED"));
+        assertThat(jdbc.sql("SELECT count(*) FROM architecture_reconciliation_job").query(Integer.class).single()).isZero();
+        assertThat(visible()).containsExactly(A + ":SUCCEEDED:application.properties:" + A,
+                A + ":SUCCEEDED:src/example.txt:" + A);
+        assertThat(jdbc.sql("SELECT count(*) FROM published_application_revision").query(Integer.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM code_chunk WHERE retired_at IS NULL").query(Integer.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM analysis_context WHERE declarations <> '[]'::jsonb")
+                .query(Integer.class).single()).isZero();
+
+        tx.executeWithoutResult(status -> policy.afterSingletonsInstantiated());
+        assertThat(worker.runOne()).isFalse();
+        var ordinary = new JdbcDeploymentPolicy(jdbc, jobs, new EnvironmentProperties(false, List.of(), List.of()));
+        tx.executeWithoutResult(status -> ordinary.afterSingletonsInstantiated());
+        tx.executeWithoutResult(status -> assertThat(worker.runOne()).isTrue());
+        assertThat(jdbc.sql("SELECT count(*) FROM active_code_chunk").query(Integer.class).single()).isOne();
+        assertThat(jdbc.sql("SELECT count(*) FROM architecture_reconciliation_job").query(Integer.class).single()).isOne();
+        assertThat(jdbc.sql("SELECT count(*) FROM published_application_revision").query(Integer.class).single()).isOne();
     }
 
     private List<String> visible() {

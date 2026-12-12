@@ -33,6 +33,10 @@ public record DeploymentSelectors(List<String> roots, List<String> values, List<
         var result = new DeploymentSelectors(list(s.get("roots")), list(s.get("values")), list(s.get("profiles")),
                 name(s.get("cluster")), name(s.get("namespace")), name(s.get("workload")), name(s.get("container")),
                 s.containsKey("service") ? name(s.get("service")) : null);
+        if (binding.capability().equals("helm") && (result.values.contains(result.roots.getFirst() + "/values.yaml")
+                || result.values.contains(result.roots.getFirst() + "/Chart.yaml"))) {
+            throw new IllegalArgumentException("Chart defaults cannot be repeated as overrides");
+        }
         result.profiles.forEach(DeploymentSelectors::name);
         for (String root : result.roots) {
             if (!safePath(root) || result.roots.stream().anyMatch(other -> root.startsWith(other + "/"))) {

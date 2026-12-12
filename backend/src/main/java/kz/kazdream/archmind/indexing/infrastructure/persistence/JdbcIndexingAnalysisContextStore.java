@@ -36,6 +36,12 @@ public class JdbcIndexingAnalysisContextStore implements IndexingAnalysisContext
     }
 
     @Override
+    public boolean deploymentOnly(UUID repositoryId) {
+        return jdbc.sql("SELECT deployment_only FROM service_catalog_entry WHERE repository_id = ?")
+                .param(repositoryId).query(Boolean.class).single();
+    }
+
+    @Override
     public boolean requiresReconstruction(UUID repositoryId, String signature) {
         return jdbc.sql("""
                 SELECT NOT EXISTS (

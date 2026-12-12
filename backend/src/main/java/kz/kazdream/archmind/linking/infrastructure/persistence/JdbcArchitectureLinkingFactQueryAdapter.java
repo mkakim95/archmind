@@ -41,7 +41,7 @@ public class JdbcArchitectureLinkingFactQueryAdapter implements ArchitectureLink
                    repository.display_name AS repository_name,
                    repository.remote_uri
             FROM registered_service service
-            JOIN service_catalog_entry catalog ON catalog.service_id = service.id
+            JOIN service_catalog_entry catalog ON catalog.service_id = service.id AND NOT catalog.deployment_only
             JOIN source_repository repository ON repository.id = catalog.repository_id
             WHERE service.status = 'ACTIVE'
               AND catalog.last_indexing_status = 'SUCCEEDED'

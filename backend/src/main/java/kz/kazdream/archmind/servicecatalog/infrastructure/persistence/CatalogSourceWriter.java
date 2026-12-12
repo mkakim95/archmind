@@ -5,9 +5,11 @@ import java.sql.Types;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import kz.kazdream.archmind.environment.infrastructure.EnvironmentProperties;
 import kz.kazdream.archmind.servicecatalog.application.CatalogConflictException;
 import kz.kazdream.archmind.servicecatalog.domain.CatalogServiceConfiguration;
 import kz.kazdream.archmind.source.domain.SourceProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -15,8 +17,15 @@ import org.springframework.stereotype.Component;
 final class CatalogSourceWriter {
 
     private final JdbcClient jdbc;
+    private final EnvironmentProperties properties;
 
     CatalogSourceWriter(JdbcClient jdbc) {
+        this(jdbc, new EnvironmentProperties(false, null, null));
+    }
+
+    @Autowired
+    CatalogSourceWriter(JdbcClient jdbc, EnvironmentProperties properties) {
+        this.properties = properties;
         this.jdbc = jdbc;
     }
 
@@ -314,14 +323,14 @@ final class CatalogSourceWriter {
         jdbc.sql("""
                         INSERT INTO service_catalog_entry (
                             service_id, repository_id, indexed_branch_id,
-                            provider, provider_project_id, group_id,
+                            provider, provider_project_id, group_id, deployment_only,
                             language, framework, framework_version, build_tool,
                             technology_profile_commit_id,
                             last_indexed_commit, last_indexing_status,
                             created_at, updated_at
                         ) VALUES (
                             :serviceId, :repositoryId, :branchId,
-                            :provider, :providerProjectId, :groupId,
+                            :provider, :providerProjectId, :groupId, :deploymentOnly,
                             :language, :framework, :frameworkVersion, :buildTool,
                             NULL,
                             :lastIndexedCommit, :lastIndexingStatus,
@@ -334,6 +343,7 @@ final class CatalogSourceWriter {
                 .param("provider", configuration.provider().name())
                 .param("providerProjectId", configuration.providerProjectId())
                 .param("groupId", configuration.groupId(), Types.OTHER)
+                .param("deploymentOnly", properties.deploymentOnly(configuration.provider(), configuration.providerProjectId()))
                 .param("language", configuration.detectedTechnology().language(), Types.VARCHAR)
                 .param("framework", configuration.detectedTechnology().framework(), Types.VARCHAR)
                 .param(
@@ -360,6 +370,7 @@ final class CatalogSourceWriter {
                             provider = :provider,
                             provider_project_id = :providerProjectId,
                             group_id = :groupId,
+                            deployment_only = :deploymentOnly,
                             language = CASE WHEN :sourceChanged THEN :language ELSE language END,
                             framework = CASE WHEN :sourceChanged THEN :framework ELSE framework END,
                             framework_version = CASE WHEN :sourceChanged THEN :frameworkVersion ELSE framework_version END,
@@ -379,6 +390,7 @@ final class CatalogSourceWriter {
                 .param("provider", configuration.provider().name())
                 .param("providerProjectId", configuration.providerProjectId())
                 .param("groupId", configuration.groupId(), Types.OTHER)
+                .param("deploymentOnly", properties.deploymentOnly(configuration.provider(), configuration.providerProjectId()))
                 .param("language", configuration.detectedTechnology().language(), Types.VARCHAR)
                 .param("framework", configuration.detectedTechnology().framework(), Types.VARCHAR)
                 .param(

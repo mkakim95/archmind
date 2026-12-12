@@ -133,7 +133,7 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
                                      AND interaction.indexed_commit_id <> :commitId
                                ) AS reusable_for_commit
                         FROM architecture_projection_frontier frontier
-                        JOIN published_service_revision published
+                        JOIN published_application_revision published
                           ON published.service_id = frontier.service_id
                          AND published.indexed_commit_id = frontier.indexed_commit_id
                          AND published.publication_generation = frontier.publication_generation

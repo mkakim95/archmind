@@ -10,6 +10,8 @@ public interface IndexingAnalysisContextStore {
 
     RepositoryAnalysisContext loadAnalysisContext(UUID repositoryId, Set<String> excludedPaths);
 
+    boolean deploymentOnly(UUID repositoryId);
+
     boolean requiresReconstruction(UUID repositoryId, String signature);
 
     Set<String> dependents(UUID repositoryId, Set<String> affectedPaths, RepositoryAnalysisContext merged);

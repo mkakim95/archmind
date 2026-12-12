@@ -73,7 +73,7 @@ public class JdbcProjectionReadinessQueryAdapter implements ProjectionReadinessQ
                         service.id AS service_id,
                         frontier_commit.commit_sha AS projection_commit_sha
                         FROM registered_service service
-                        LEFT JOIN published_service_revision published ON published.service_id = service.id
+                        LEFT JOIN published_application_revision published ON published.service_id = service.id
                         LEFT JOIN architecture_projection_frontier frontier
                           ON frontier.service_id = service.id
                         LEFT JOIN indexed_commit frontier_commit

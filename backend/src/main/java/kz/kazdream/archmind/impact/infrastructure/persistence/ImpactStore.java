@@ -64,7 +64,7 @@ public class ImpactStore implements ImpactReadPort {
         var result = new LinkedHashMap<UUID, String>();
         jdbc.sql("""
                 SELECT s.id, s.display_name FROM registered_service s
-                JOIN service_catalog_entry c ON c.service_id=s.id
+                JOIN service_catalog_entry c ON c.service_id=s.id AND NOT c.deployment_only
                 WHERE s.status='ACTIVE' ORDER BY s.display_name, s.id
                 """).query((rs, n) -> Map.entry(rs.getObject("id", UUID.class), rs.getString("display_name")))
                 .list().forEach(entry -> result.put(entry.getKey(), entry.getValue()));
@@ -79,7 +79,7 @@ public class ImpactStore implements ImpactReadPort {
                 WHERE r.id=:id AND EXISTS (
                     SELECT 1 FROM service_resource_interaction i
                     JOIN registered_service s ON s.id=i.service_id AND s.status='ACTIVE'
-                    JOIN service_catalog_entry c ON c.service_id=s.id
+                    JOIN service_catalog_entry c ON c.service_id=s.id AND NOT c.deployment_only
                     JOIN indexed_commit ic ON ic.id=i.indexed_commit_id AND ic.branch_id=c.indexed_branch_id
                     WHERE i.resource_id=r.id AND i.status='CONFIRMED' AND i.service_id=ANY(CAST(:scope AS uuid[]))
                 )
@@ -216,7 +216,7 @@ public class ImpactStore implements ImpactReadPort {
                         c.publication_generation,p.display_name,p.remote_uri,p.provider,f.status,f.indexed_commit_id,f.projection_content_hash,
                         f.completed_generation,f.requested_generation,contract.analysis_contract_version,contract.resolver_set_version,
                         files.file_count,files.file_version)::text AS version
-                FROM registered_service s JOIN service_catalog_entry c ON c.service_id=s.id
+                FROM registered_service s JOIN service_catalog_entry c ON c.service_id=s.id AND NOT c.deployment_only
                 JOIN source_repository p ON p.id=c.repository_id
                 LEFT JOIN architecture_projection_frontier f ON f.service_id=s.id
                 CROSS JOIN architecture_projection_contract contract

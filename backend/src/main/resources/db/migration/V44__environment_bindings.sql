@@ -15,3 +15,20 @@ CREATE TABLE environment_binding (
     FOREIGN KEY (deployment_repository_id, deployment_service_id)
         REFERENCES source_repository(id, service_id) ON DELETE CASCADE
 );
+
+ALTER TABLE service_catalog_entry ADD COLUMN deployment_only boolean NOT NULL DEFAULT false;
+
+-- Environment inputs still publish revisions, but only applications participate in
+-- architecture projections, evidence search, chunk retrieval and embedding work.
+CREATE VIEW published_application_revision AS
+SELECT p.* FROM published_service_revision p
+JOIN service_catalog_entry c ON c.service_id = p.service_id
+WHERE NOT c.deployment_only;
+
+CREATE OR REPLACE VIEW published_indexed_file AS
+SELECT f.id
+FROM indexed_file f
+JOIN indexed_commit original ON original.id = f.indexed_commit_id
+JOIN published_application_revision p ON p.service_id = f.service_id AND p.repository_id = f.repository_id
+    AND p.indexed_branch_id = original.branch_id
+WHERE f.retired_at IS NULL AND f.status = 'INDEXED';

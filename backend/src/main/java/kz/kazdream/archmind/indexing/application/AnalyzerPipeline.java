@@ -13,6 +13,7 @@ import kz.kazdream.archmind.indexing.domain.analysis.ContentDigest;
 import kz.kazdream.archmind.indexing.domain.analysis.FileAnalysisResult;
 import kz.kazdream.archmind.indexing.domain.analysis.IndexingFileInput;
 import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -22,6 +23,14 @@ public class AnalyzerPipeline {
     private final List<FileAnalyzer> analyzers;
     private final Set<String> nonArchitectureVersions;
 
+    static final AnalyzerPipeline METADATA_ONLY = new AnalyzerPipeline();
+
+    private AnalyzerPipeline() {
+        analyzers = List.of();
+        nonArchitectureVersions = Set.of();
+    }
+
+    @Autowired
     public AnalyzerPipeline(List<FileAnalyzer> analyzers) {
         this.analyzers = analyzers.stream()
                 .sorted(Comparator.comparing(FileAnalyzer::name))
@@ -107,6 +116,7 @@ public class AnalyzerPipeline {
     public FileAnalysisResult analyze(
             IndexingFileInput file,
             RepositoryAnalysisContext context) {
+        if (this == METADATA_ONLY) return FileAnalysisResult.empty();
         var selected = selected(file, context);
         var result = FileAnalysisResult.merge(selected.stream()
                 .map(analyzer -> analyzer.analyze(file, context))

@@ -38,7 +38,7 @@ final class LinkingFactReader {
             EXISTS (
                           SELECT 1
                           FROM registered_service service
-                          JOIN service_catalog_entry catalog ON catalog.service_id = service.id
+                          JOIN service_catalog_entry catalog ON catalog.service_id = service.id AND NOT catalog.deployment_only
                           WHERE service.id = %s
                             AND service.status = 'ACTIVE'
                             AND catalog.last_indexing_status = 'SUCCEEDED'

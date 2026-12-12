@@ -18,6 +18,7 @@ import kz.kazdream.archmind.indexing.domain.IndexingJob;
 import kz.kazdream.archmind.indexing.domain.IndexingJobType;
 import kz.kazdream.archmind.indexing.domain.IndexingProgress;
 import kz.kazdream.archmind.indexing.domain.analysis.IndexingFileInput;
+import kz.kazdream.archmind.indexing.domain.technology.FileTechnologyDetection;
 import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext.SnapshotFile;
 import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext;
 import kz.kazdream.archmind.indexing.domain.analysis.StagedReplacement;
@@ -58,6 +59,8 @@ public class SingleIndexingWorker {
     private final IndexingProperties properties;
     private final IndexingFileFilter fileFilter;
     private final Clock clock;
+    private static final String METADATA_VERSION = "deployment-metadata@1";
+    private final String metadataSignature;
     private final String contextSignature;
     private final AtomicBoolean executing = new AtomicBoolean();
 
@@ -117,6 +120,7 @@ public class SingleIndexingWorker {
         this.technologies = technologies;
         this.properties = properties;
         this.fileFilter = IndexingFileFilter.from(properties.exclusions(), classifiers);
+        this.metadataSignature = AnalyzerPipeline.sha256(METADATA_VERSION + ":" + fileFilter.signature());
         this.contextSignature = AnalyzerPipeline.sha256(analyzers.contextSignature() + ":"
                 + technologies.contextSignature() + ":" + fileFilter.signature());
         this.clock = clock;
@@ -159,13 +163,15 @@ public class SingleIndexingWorker {
                 job.serviceId(), job.id(), job.branch(), job.targetCommitSha(), job.type(), job.attemptCount());
         try {
             try (var heartbeat = progress.renewDuringAnalysis()) {
+                var pipeline = analysisContexts.deploymentOnly(job.repositoryId())
+                        ? AnalyzerPipeline.METADATA_ONLY : analyzers;
                 boolean reconstruct = job.requiresFullRefresh()
-                        || !analyzers.contextCollector().supportsIncremental()
-                        || analysisContexts.requiresReconstruction(job.repositoryId(), contextSignature);
+                        || !pipeline.contextCollector().supportsIncremental()
+                        || analysisContexts.requiresReconstruction(job.repositoryId(), signature(pipeline));
                 if (!reconstruct && job.type() == IndexingJobType.INCREMENTAL) {
-                    processIncremental(job, progress);
+                    processIncremental(job, progress, pipeline);
                 } else {
-                    processFull(job, progress, reconstruct);
+                    processFull(job, progress, reconstruct, pipeline);
                 }
             }
             progress.checkLease();
@@ -188,7 +194,7 @@ public class SingleIndexingWorker {
         }
     }
 
-    private void processIncremental(IndexingJob job, IndexingProgressTracker progress) {
+    private void processIncremental(IndexingJob job, IndexingProgressTracker progress, AnalyzerPipeline pipeline) {
         var event = new SourceChangeEvent(
                 job.serviceId(),
                 job.repository(),
@@ -200,7 +206,7 @@ public class SingleIndexingWorker {
                 job.createdAt());
         var changeSet = changes.load(event);
         if (!changeSet.complete()) {
-            processFull(job, progress, true);
+            processFull(job, progress, true, pipeline);
             return;
         }
         jobs.updateCommitMetadata(job.id(), job.claimToken(),
@@ -218,7 +224,7 @@ public class SingleIndexingWorker {
                 SourceRepositorySnapshot.streamed(changeSet.targetCommit(), destinations, changeSet::content),
                 properties.snapshotContentCache().toBytes(), fileFilter::accepts);
         reportUnknownScope(job, changedFiles.paths());
-        RepositoryContextCollector collector = analyzers.contextCollector();
+        RepositoryContextCollector collector = pipeline.contextCollector();
         changedFiles.readContextFiles(changedFiles.paths().stream().filter(collector::accepts).toList(),
                 properties.snapshotPrefetchWindow(), (path, content) -> {
                     progress.tick();
@@ -244,7 +250,7 @@ public class SingleIndexingWorker {
                 }
             });
         }
-        RepositoryAnalysisContext context = analyzers.mergeContext(
+        RepositoryAnalysisContext context = pipeline.mergeContext(
                 analysisContexts.loadAnalysisContext(job.repositoryId(), affectedPaths), collector.build());
         context.snapshotNodesByFile().keySet().forEach(file -> supportingPaths.add(file.path()));
         List<String> toRefresh = companions == null ? List.of()
@@ -275,7 +281,7 @@ public class SingleIndexingWorker {
                             ? change.oldPath()
                             : null;
                     boolean changed = processContent(
-                            job, input(job, change.newPath(), content), pathToRemove, context, false);
+                            job, input(job, change.newPath(), content), pathToRemove, context, false, pipeline);
                     progress.advance(changed ? IndexingProgress::processed : IndexingProgress::skipped);
                 }
             } catch (RuntimeException failure) {
@@ -283,13 +289,13 @@ public class SingleIndexingWorker {
             }
         }
         if (companions != null) {
-            analyzeSnapshotFiles(job, progress, companions, toRefresh, context, false);
+            analyzeSnapshotFiles(job, progress, companions, toRefresh, context, false, pipeline);
         }
         if (!dependents.isEmpty()) {
             var target = new SnapshotFileReader(
                     SourceRepositorySnapshot.streamed(changeSet.targetCommit(), dependents, changeSet::content),
                     0, fileFilter::accepts);
-            analyzeSnapshotFiles(job, progress, target, dependents, context, true);
+            analyzeSnapshotFiles(job, progress, target, dependents, context, true, pipeline);
         }
     }
 
@@ -301,7 +307,7 @@ public class SingleIndexingWorker {
      * latency is not serialized with analysis. Excluded paths are dropped from the listing before
      * either pass, so they cost no provider read at all.
      */
-    private void processFull(IndexingJob job, IndexingProgressTracker progress, boolean reconstruct) {
+    private void processFull(IndexingJob job, IndexingProgressTracker progress, boolean reconstruct, AnalyzerPipeline pipeline) {
         SnapshotFileReader snapshot = new SnapshotFileReader(
                 snapshots.load(job.repository(), job.targetCommitSha()),
                 properties.snapshotContentCache().toBytes(),
@@ -325,7 +331,7 @@ public class SingleIndexingWorker {
                     paths.size(), snapshot.excludedPathCount());
         }
 
-        RepositoryContextCollector collector = analyzers.contextCollector();
+        RepositoryContextCollector collector = pipeline.contextCollector();
         List<String> contextPaths = paths.stream()
                 .filter(collector::accepts)
                 .toList();
@@ -339,7 +345,7 @@ public class SingleIndexingWorker {
                 });
         RepositoryAnalysisContext context = collector.build();
 
-        analyzeSnapshotFiles(job, progress, snapshot, paths, context, reconstruct);
+        analyzeSnapshotFiles(job, progress, snapshot, paths, context, reconstruct, pipeline);
         for (String path : obsolete) {
             try {
                 stageDelete(job, path);
@@ -361,14 +367,14 @@ public class SingleIndexingWorker {
 
     private void analyzeSnapshotFiles(IndexingJob job, IndexingProgressTracker progress,
                                       SnapshotFileReader snapshot, List<String> paths,
-                                      RepositoryAnalysisContext context, boolean reconstruct) {
+                                      RepositoryAnalysisContext context, boolean reconstruct, AnalyzerPipeline pipeline) {
         snapshot.readFiles(paths, properties.snapshotPrefetchWindow(), (path, content) -> {
             try {
                 if (!fileFilter.acceptsSize(content)) {
                     dropExcluded(job, progress, path, path);
                     return;
                 }
-                boolean changed = processContent(job, input(job, path, content), null, context, reconstruct);
+                boolean changed = processContent(job, input(job, path, content), null, context, reconstruct, pipeline);
                 progress.advance(changed ? IndexingProgress::processed : IndexingProgress::skipped);
             } catch (RuntimeException failure) {
                 isolateFileFailure(job, progress, path, failure);
@@ -438,8 +444,9 @@ public class SingleIndexingWorker {
             IndexingJob job,
             IndexingFileInput input,
             String pathToRemove,
-            RepositoryAnalysisContext context, boolean reconstruct) {
-        String parserVersion = combinedParserVersion(input, context);
+            RepositoryAnalysisContext context, boolean reconstruct, AnalyzerPipeline pipeline) {
+        String parserVersion = pipeline == AnalyzerPipeline.METADATA_ONLY ? METADATA_VERSION
+                : combinedParserVersion(input, context);
         var current = files.findCurrent(job.repositoryId(), input.path()).orElse(null);
         // A rename source may itself be another rename's destination. Always stage destinations
         // in this case, even when their content is identical to the current file.
@@ -451,12 +458,17 @@ public class SingleIndexingWorker {
                 && parserVersion.equals(current.parserVersion())) {
             return false;
         }
-        var payload = StagedReplacement.of(input, parserVersion, analyzers.analyze(input, context),
-                technologies.detect(input), contextSignature);
+        var payload = StagedReplacement.of(input, parserVersion, pipeline.analyze(input, context),
+                pipeline == AnalyzerPipeline.METADATA_ONLY ? FileTechnologyDetection.empty(input.path()) : technologies.detect(input),
+                signature(pipeline));
         if (!stage.tryReplace(job.id(), job.claimToken(), input.path(), mapper.writeValueAsString(payload))) {
             throw new IndexingCancelledException("claim no longer accepts staged changes");
         }
         return true;
+    }
+
+    private String signature(AnalyzerPipeline pipeline) {
+        return pipeline == AnalyzerPipeline.METADATA_ONLY ? metadataSignature : contextSignature;
     }
 
     private String combinedParserVersion(IndexingFileInput input, RepositoryAnalysisContext context) {

@@ -6,7 +6,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-final class ConfigurationSecurity {
+public final class ConfigurationSecurity {
 
     static final String REDACTED = "[REDACTED]";
     private static final Set<String> SECRET_SEGMENTS = Set.of(
@@ -21,7 +21,7 @@ final class ConfigurationSecurity {
 
     private ConfigurationSecurity() {}
 
-    static boolean secretKey(String key) {
+    public static boolean secretKey(String key) {
         if (key == null) {
             return false;
         }
@@ -42,7 +42,7 @@ final class ConfigurationSecurity {
         return normalized.endsWith(".key") || normalized.equals("key");
     }
 
-    static String safeValue(String key, String value) {
+    public static String safeValue(String key, String value) {
         if (value == null || secretKey(key) || EMBEDDED_SECRET.matcher(value).find() || PEM.matcher(value).find()) {
             return null;
         }

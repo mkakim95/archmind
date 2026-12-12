@@ -37,7 +37,7 @@ import org.yaml.snakeyaml.nodes.MappingNode;
 public final class SpringConfigurationFileAnalyzer implements FileAnalyzer.EvidenceBased {
 
     static final String PROPERTY = "spring-property";
-    private static final String ENVIRONMENT = "spring-environment";
+    static final String ENVIRONMENT = "spring-environment";
     static final String ANALYZER_NAME = "spring-configuration";
     static final String VERSION = "1.0.0";
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_.-]*)(?::([^}]*))?}");

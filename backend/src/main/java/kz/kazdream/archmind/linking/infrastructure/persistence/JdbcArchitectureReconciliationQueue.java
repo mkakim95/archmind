@@ -33,8 +33,9 @@ public class JdbcArchitectureReconciliationQueue
                                frontier.publication_generation AS frontier_publication,
                                frontier.indexed_commit_id AS frontier_commit_id,
                                COALESCE(frontier.requested_generation, 0) AS requested_generation,
-                               frontier.status AS frontier_status
+                               frontier.status AS frontier_status, catalog.deployment_only
                         FROM published_service_revision published
+                        JOIN service_catalog_entry catalog ON catalog.service_id = published.service_id
                         LEFT JOIN architecture_projection_frontier frontier
                           ON frontier.service_id = published.service_id
                         WHERE published.service_id = :serviceId
@@ -47,11 +48,12 @@ public class JdbcArchitectureReconciliationQueue
                         rs.getLong("frontier_publication"),
                         rs.getObject("frontier_commit_id", UUID.class),
                         rs.getLong("requested_generation"),
-                        rs.getString("frontier_status")))
+                        rs.getString("frontier_status"), rs.getBoolean("deployment_only")))
                 .optional()
                 .orElseThrow(() -> new IllegalStateException(
                         "reconciliation commit is not the catalog frontier"));
 
+        if (target.deploymentOnly()) return;
         if (target.publication() == target.frontierPublication()
                 && indexedCommitId.equals(target.frontierCommitId())
                 && "PENDING".equals(target.frontierStatus())
@@ -124,7 +126,7 @@ public class JdbcArchitectureReconciliationQueue
         // rows cannot tell us which peers it is reading. Fence every such calculation.
         List<RefreshCandidate> candidates = jdbc.sql("""
                         SELECT published.service_id, published.indexed_commit_id
-                        FROM published_service_revision published
+                        FROM published_application_revision published
                         JOIN architecture_projection_frontier frontier ON frontier.service_id = published.service_id
                         WHERE published.service_id <> :changedServiceId
                           AND frontier.status <> 'REINDEX_REQUIRED'
@@ -191,7 +193,7 @@ public class JdbcArchitectureReconciliationQueue
             long frontierPublication,
             UUID frontierCommitId,
             long requestedGeneration,
-            String frontierStatus) {}
+            String frontierStatus, boolean deploymentOnly) {}
 
     private record RefreshCandidate(UUID serviceId, UUID indexedCommitId) {}
 }

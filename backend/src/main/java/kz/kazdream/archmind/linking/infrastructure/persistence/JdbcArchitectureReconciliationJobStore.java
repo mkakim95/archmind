@@ -56,7 +56,7 @@ public class JdbcArchitectureReconciliationJobStore
                              AND frontier.indexed_commit_id = job.indexed_commit_id
                              AND frontier.requested_generation = job.generation
                              AND frontier.status = 'PENDING'
-                            JOIN published_service_revision published
+                            JOIN published_application_revision published
                               ON published.service_id = frontier.service_id
                              AND published.indexed_commit_id = job.indexed_commit_id
                              AND published.publication_generation = frontier.publication_generation
@@ -209,7 +209,7 @@ public class JdbcArchitectureReconciliationJobStore
         return jdbc.sql("""
                         SELECT frontier.service_id, published.indexed_commit_id
                         FROM architecture_projection_frontier frontier
-                        JOIN published_service_revision published ON published.service_id = frontier.service_id
+                        JOIN published_application_revision published ON published.service_id = frontier.service_id
                         WHERE frontier.status = 'READY'
                           AND frontier.analysis_contract_version = :analysisVersion
                           AND (
