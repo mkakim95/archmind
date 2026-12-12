@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { deleteService, getService, listServices } from '@/api/catalog'
 import {
@@ -8,9 +8,11 @@ import {
   getServiceStatus,
   listIndexingJobs,
   requestReindex,
+  retryEmbeddings,
 } from '@/api/indexing'
 import type {
   CatalogService,
+  EmbeddingCoverage,
   IndexingJob,
   ProjectionAvailability,
   VerifiedDiagram,
@@ -64,6 +66,9 @@ const architectureError = ref('')
 const architectureNotice = ref('')
 const architectureIncomplete = ref(false)
 const reindexing = ref(false)
+const coverage = ref<EmbeddingCoverage | null>(null)
+const coverageError = ref('')
+const retryingEmbeddings = ref(false)
 const actionError = ref('')
 const notice = ref('')
 const pollJobId = ref('')
@@ -151,6 +156,39 @@ const serviceProjectionMessage = computed(() => {
   return key ? t(key) : ''
 })
 
+const semanticStatus = computed(() => {
+  const value = coverage.value
+  if (!value) return ''
+  if (!value.enabled) return t('details.semanticDisabled')
+  if (!value.eligible) return t('details.semanticEmpty')
+  if (value.failed || value.ready + value.pending < value.eligible) return t('details.semanticIncomplete')
+  return value.pending ? t('details.semanticPending') : t('details.semanticReady')
+})
+
+const semanticCounts = computed(() => {
+  if (!coverage.value?.eligible) return ''
+  const { ready, eligible, pending, failed } = coverage.value
+  return t('details.semanticCounts', { ready, eligible, pending, failed })
+})
+
+// A source job can finish long before the last vector. This poll never blocks reindexing.
+const statusPoller = useBoundedPoll(
+  () => getServiceStatus(serviceId.value),
+  {
+    shouldContinue: ({ embeddingCoverage }) => embeddingCoverage.enabled && embeddingCoverage.pending > 0,
+    onValue: (status) => {
+      if (status.serviceId !== serviceId.value || !service.value) return
+      coverageError.value = ''
+      const { serviceId: _, embeddingCoverage, ...metadata } = status
+      coverage.value = embeddingCoverage
+      service.value = { ...service.value, ...metadata }
+    },
+    onError: () => {
+      coverageError.value = t('details.semanticError')
+    },
+  },
+)
+
 const poller = useBoundedPoll(
   () => getIndexingJob(serviceId.value, pollJobId.value),
   {
@@ -162,7 +200,7 @@ const poller = useBoundedPoll(
       // moves between states, which is the one moment worth a second request.
       const changed = job.status !== lastPolledStatus
       lastPolledStatus = job.status
-      if (changed) void refreshIndexingStatus()
+      if (changed) statusPoller.start()
       if (!ACTIVE_JOB_STATUSES.has(job.status)) {
         void refreshAfterTerminalStatus()
       }
@@ -174,12 +212,20 @@ const poller = useBoundedPoll(
 )
 
 onMounted(() => void load())
+onBeforeUnmount(() => {
+  ++loadGeneration
+})
 watch(serviceId, () => void load())
 
 async function load() {
   const requestedId = serviceId.value
   const generation = ++loadGeneration
   poller.stop()
+  statusPoller.stop()
+  statusPoller.reset()
+  coverage.value = null
+  coverageError.value = ''
+  retryingEmbeddings.value = false
   loading.value = true
   pageError.value = ''
   actionError.value = ''
@@ -203,6 +249,7 @@ async function load() {
     allServices.value = catalog
     jobs.value = recentJobs
     beginPollingLatestActiveJob()
+    if (!poller.running.value) statusPoller.start()
     void loadArchitecture(generation, loadedService, catalog)
   } catch (error) {
     if (!isCurrentLoad(generation, requestedId)) return
@@ -301,6 +348,7 @@ async function removeCurrentService() {
   removing.value = true
   removeError.value = ''
   poller.stop()
+  statusPoller.stop()
   try {
     await deleteService(requestedId)
     if (!isCurrentLoad(generation, requestedId)) return
@@ -311,6 +359,7 @@ async function removeCurrentService() {
     if (!isCurrentLoad(generation, requestedId)) return
     removeError.value = errorMessage(error, t('details.removeError'))
     if (resumePolling) poller.start()
+    else statusPoller.start()
   } finally {
     if (generation === loadGeneration) removing.value = false
   }
@@ -364,6 +413,7 @@ async function cancelCurrentRun() {
       if (!poller.running.value) poller.start()
     } else {
       poller.stop()
+      statusPoller.start()
       await refreshAfterTerminalStatus()
     }
   } catch (error) {
@@ -374,29 +424,21 @@ async function cancelCurrentRun() {
   }
 }
 
-async function refreshIndexingStatus() {
-  if (!service.value) return
-  const requestedId = service.value.id
+async function retryFailedEmbeddings() {
+  const requestedId = serviceId.value
   const generation = loadGeneration
+  retryingEmbeddings.value = true
+  actionError.value = ''
+  notice.value = ''
   try {
-    const status = await getServiceStatus(requestedId)
-    if (!isCurrentLoad(generation, requestedId) || service.value?.id !== requestedId) return
-    service.value = {
-      ...service.value,
-      active: status.active,
-      automaticIndexingAvailable: status.automaticIndexingAvailable,
-      language: status.language,
-      framework: status.framework,
-      frameworkVersion: status.frameworkVersion,
-      buildTool: status.buildTool,
-      lastIndexedCommit: status.lastIndexedCommit,
-      lastIndexingStatus: status.lastIndexingStatus,
-      architectureProjectionStatus: status.architectureProjectionStatus,
-      architectureProjectionCommit: status.architectureProjectionCommit,
-      updatedAt: status.updatedAt,
-    }
+    const { requeued } = await retryEmbeddings(requestedId)
+    if (!isCurrentLoad(generation, requestedId)) return
+    notice.value = t('details.requeuedEmbeddings', { count: requeued })
+    statusPoller.start()
   } catch {
-    // The job response remains a valid live status when this secondary refresh fails.
+    if (isCurrentLoad(generation, requestedId)) actionError.value = t('details.retryEmbeddingsError')
+  } finally {
+    if (isCurrentLoad(generation, requestedId)) retryingEmbeddings.value = false
   }
 }
 
@@ -583,6 +625,29 @@ function errorMessage(error: unknown, fallback: string): string {
           <strong>{{ formatDateTime(service.updatedAt) }}</strong>
         </article>
       </div>
+
+      <section v-if="coverage" class="section-heading section-heading--compact" aria-live="polite">
+        <div>
+          <h2>{{ semanticStatus }}</h2>
+          <p v-if="semanticCounts">{{ semanticCounts }}</p>
+        </div>
+        <button
+          v-if="service.active && coverage.enabled && coverage.failed > 0"
+          class="text-button"
+          data-testid="retry-embeddings"
+          type="button"
+          :disabled="retryingEmbeddings || removing"
+          @click="retryFailedEmbeddings"
+        >
+          {{ t('details.retryEmbeddings') }}
+        </button>
+      </section>
+      <p v-if="coverageError || statusPoller.exhausted.value" class="inline-notice" role="status">
+        {{ coverageError || t('details.semanticStopped') }}
+        <button class="text-button" type="button" @click="statusPoller.start">
+          {{ t('common.refresh') }}
+        </button>
+      </p>
 
       <section
         v-if="latestJob"

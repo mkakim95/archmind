@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.UUID;
 import kz.kazdream.archmind.linking.application.port.out.ProjectionReadinessQueryPort;
 import kz.kazdream.archmind.linking.domain.ProjectionAvailability;
+import kz.kazdream.archmind.llm.application.port.out.EmbeddingCoverageStore;
 import kz.kazdream.archmind.servicecatalog.application.port.out.ChatHistoryLifecyclePort;
 import kz.kazdream.archmind.servicecatalog.application.port.out.IndexingSourceLifecyclePort;
 import kz.kazdream.archmind.servicecatalog.application.port.out.KnowledgeSourceLifecyclePort;
@@ -53,6 +54,7 @@ final class ServiceCatalogServiceTestBuilder {
                 indexingSourceLifecycle,
                 knowledgeSourceLifecycle,
                 projectionReadiness,
+                org.mockito.Mockito.mock(EmbeddingCoverageStore.class),
                 clock);
     }
 

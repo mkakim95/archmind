@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent } from 'vue'
+import { defineComponent, reactive } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { generateDiagram } from '@/api/diagram'
@@ -10,17 +10,19 @@ import {
   getServiceStatus,
   listIndexingJobs,
   requestReindex,
+  retryEmbeddings,
 } from '@/api/indexing'
 import type { VerifiedDiagram } from '@/api/types'
 import { POLL_INTERVAL_MS } from '@/composables/useBoundedPoll'
 import ServiceDetailsView from '@/views/ServiceDetailsView.vue'
 import { catalogService, deferred, indexingJob, sourceEvidence } from './fixtures'
 
+let params: { id: string }
 const routerPush = vi.hoisted(() => vi.fn())
 
 vi.mock('vue-router', () => ({
   RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
-  useRoute: () => ({ params: { id: 'orders' } }),
+  useRoute: () => ({ params }),
   useRouter: () => ({ push: routerPush }),
 }))
 vi.mock('@/api/catalog', () => ({
@@ -35,6 +37,7 @@ vi.mock('@/api/indexing', () => ({
   getServiceStatus: vi.fn(),
   listIndexingJobs: vi.fn(),
   requestReindex: vi.fn(),
+  retryEmbeddings: vi.fn(),
 }))
 
 const MermaidDiagramStub = defineComponent({
@@ -80,11 +83,125 @@ function architectureDiagram(): VerifiedDiagram {
   }
 }
 
+const pending = { enabled: true, eligible: 3, ready: 1, pending: 2, failed: 0 }
+const ready = { ...pending, ready: 3, pending: 0 }
+
+function semanticStatus(embeddingCoverage = ready, serviceId = 'orders') {
+  const { active, automaticIndexingAvailable, language, framework, frameworkVersion, buildTool,
+    lastIndexedCommit, lastIndexingStatus, updatedAt } = catalogService()
+  return { serviceId, embeddingCoverage, active, automaticIndexingAvailable, language, framework,
+    frameworkVersion, buildTool, lastIndexedCommit, lastIndexingStatus, updatedAt }
+}
+
+function mountPublishedService() {
+  const service = catalogService()
+  vi.mocked(getService).mockResolvedValue(service)
+  vi.mocked(listServices).mockResolvedValue([service])
+  vi.mocked(listIndexingJobs).mockResolvedValue([indexingJob()])
+  vi.mocked(generateDiagram).mockResolvedValue(null)
+  return mount(ServiceDetailsView, { global })
+}
+
 describe('ServiceDetailsView', () => {
   beforeEach(() => {
+    params = reactive({ id: 'orders' })
+    vi.mocked(getServiceStatus).mockReset().mockResolvedValue(semanticStatus())
     routerPush.mockReset()
     vi.mocked(deleteService).mockReset()
     vi.mocked(requestReindex).mockResolvedValue({ requestId: 'job-new', accepted: true })
+  })
+
+  it('shows disabled semantic search with dormant work independently of a completed publication', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(getServiceStatus).mockResolvedValue(semanticStatus({ ...pending, enabled: false }))
+      const wrapper = mountPublishedService()
+      await flushPromises()
+      expect(wrapper.text()).toContain('Semantic search disabled')
+      expect(wrapper.text()).not.toContain('Indexing failed')
+      expect(wrapper.text()).toContain('2 pending')
+      expect(wrapper.text()).toContain('Completed')
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 2)
+      expect(getServiceStatus).toHaveBeenCalledOnce()
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries failed vectors for the selected service and follows pending work after indexing ends', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(getServiceStatus)
+        .mockResolvedValueOnce(semanticStatus({ ...pending, failed: 2, pending: 0 }))
+        .mockResolvedValueOnce(semanticStatus(pending))
+      vi.mocked(retryEmbeddings).mockResolvedValue({ requeued: 2 })
+      const wrapper = mountPublishedService()
+      await flushPromises()
+      expect(wrapper.text()).toContain('Semantic search incomplete')
+      expect(wrapper.text()).toContain('1 of 3')
+      expect(wrapper.text()).toContain('2 failed')
+      expect(wrapper.text()).toContain('Completed')
+      expect(wrapper.text()).not.toContain('Indexing failed')
+      await wrapper.get('[data-testid="retry-embeddings"]').trigger('click')
+      await flushPromises()
+      expect(retryEmbeddings).toHaveBeenCalledWith('orders')
+      expect(wrapper.text()).toContain('Semantic search catching up')
+      expect(wrapper.get('button.button--accent').attributes('disabled')).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 3)
+      expect(wrapper.text()).toContain('Semantic search ready')
+      expect(wrapper.text()).toContain('3 of 3')
+      expect(getServiceStatus).toHaveBeenCalledTimes(3)
+      expect(getIndexingJob).not.toHaveBeenCalled()
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not restart semantic polling if the retry completes after leaving the page', async () => {
+    const late = deferred<{ requeued: number }>()
+    vi.mocked(retryEmbeddings).mockReturnValueOnce(late.promise)
+    vi.mocked(getServiceStatus).mockResolvedValueOnce(semanticStatus({ ...pending, failed: 2, pending: 0 }))
+    const wrapper = mountPublishedService()
+    await flushPromises()
+    await wrapper.get('[data-testid="retry-embeddings"]').trigger('click')
+    wrapper.unmount()
+    late.resolve({ requeued: 2 })
+    await flushPromises()
+    expect(getServiceStatus).toHaveBeenCalledOnce()
+  })
+
+  it('does not count missing vectors or empty publications as ready', async () => {
+    vi.mocked(getServiceStatus).mockResolvedValueOnce(semanticStatus({ ...ready, ready: 1 }))
+      .mockResolvedValueOnce(semanticStatus({ ...ready, eligible: 0, ready: 0 }))
+    const incomplete = mountPublishedService()
+    await flushPromises()
+    expect(incomplete.text()).toContain('Semantic search incomplete')
+    expect(incomplete.find('[data-testid="retry-embeddings"]').exists()).toBe(false)
+    incomplete.unmount()
+    const empty = mountPublishedService()
+    await flushPromises()
+    expect(empty.text()).toContain('No eligible chunks')
+    expect(empty.text()).not.toContain('Semantic search ready')
+    empty.unmount()
+  })
+
+  it('ignores a late semantic status when switching services', async () => {
+    const late = deferred<ReturnType<typeof semanticStatus>>()
+    vi.mocked(getServiceStatus).mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce(semanticStatus(ready, 'other'))
+    const wrapper = mountPublishedService()
+    await flushPromises()
+    vi.mocked(getService).mockResolvedValue(catalogService({ id: 'other', name: 'Other' }))
+    params.id = 'other'
+    await flushPromises()
+    late.resolve(semanticStatus({ ...pending, enabled: false }))
+    await flushPromises()
+    expect(wrapper.text()).toContain('Other')
+    expect(wrapper.text()).toContain('Semantic search ready')
+    expect(wrapper.text()).not.toContain('Semantic search disabled')
+    wrapper.unmount()
   })
 
   it('shows service metadata and each verified architecture section', async () => {
@@ -142,6 +259,11 @@ describe('ServiceDetailsView', () => {
       lastIndexedCommit: null,
       lastIndexingStatus: 'NOT_INDEXED',
     })
+    vi.mocked(getServiceStatus).mockResolvedValue({
+      ...semanticStatus({ ...ready, ready: 0, eligible: 0 }),
+      language: null, framework: null, frameworkVersion: null, buildTool: null,
+      lastIndexedCommit: null, lastIndexingStatus: 'NOT_INDEXED',
+    })
     vi.mocked(getService).mockResolvedValue(service)
     vi.mocked(listServices).mockResolvedValue([service])
     vi.mocked(listIndexingJobs).mockResolvedValue([])
@@ -192,6 +314,7 @@ describe('ServiceDetailsView', () => {
     vi.mocked(getIndexingJob).mockReturnValue(nextPoll.promise)
     vi.mocked(getServiceStatus).mockResolvedValue({
       serviceId: 'orders',
+      embeddingCoverage: ready,
       active: true,
       automaticIndexingAvailable: true,
       language: 'Kotlin',
@@ -241,6 +364,7 @@ describe('ServiceDetailsView', () => {
     vi.mocked(getIndexingJob).mockResolvedValue(runningJob)
     vi.mocked(getServiceStatus).mockResolvedValue({
       serviceId: 'orders',
+      embeddingCoverage: ready,
       active: true,
       automaticIndexingAvailable: true,
       language: service.language,
@@ -450,6 +574,7 @@ describe('ServiceDetailsView', () => {
     vi.mocked(getIndexingJob).mockReturnValue(nextPoll.promise)
     vi.mocked(getServiceStatus).mockResolvedValue({
       serviceId: 'orders',
+      embeddingCoverage: ready,
       active: true,
       automaticIndexingAvailable: true,
       language: service.language,

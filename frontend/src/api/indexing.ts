@@ -42,6 +42,10 @@ export function cancelIndexingJob(
   )
 }
 
+export function retryEmbeddings(serviceId: string): Promise<{ requeued: number }> {
+  return requestJson(`${servicePath(serviceId)}/embeddings/retry`, { method: 'POST' })
+}
+
 export function requestReindex(serviceId: string): Promise<ReindexReceipt> {
   return requestJson<ReindexReceipt>(`${servicePath(serviceId)}/reindex`, {
     method: 'POST',

@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.util.UUID;
+import kz.kazdream.archmind.llm.application.port.out.EmbeddingCoverageStore;
 import kz.kazdream.archmind.servicecatalog.application.CatalogConflictException;
 import kz.kazdream.archmind.servicecatalog.application.CatalogRepositoryValidationException;
 import kz.kazdream.archmind.servicecatalog.application.RegisterServiceCommand;
@@ -195,6 +196,9 @@ class ServiceCatalogControllerTest {
                         "Gradle",
                         "a".repeat(40),
                         "SUCCEEDED",
+                        "NOT_BUILT",
+                        null,
+                        new EmbeddingCoverageStore.Coverage(false, 0, 0, 0, 0),
                         Instant.parse("2026-07-21T11:00:00Z")));
 
         mvc.perform(put("/api/services/{id}", SERVICE_ID)
@@ -233,6 +237,8 @@ class ServiceCatalogControllerTest {
                 .andExpect(jsonPath("$.frameworkVersion").value("3.1.2"))
                 .andExpect(jsonPath("$.buildTool").value("Gradle"))
                 .andExpect(jsonPath("$.lastIndexedCommit").value("a".repeat(40)))
+                .andExpect(jsonPath("$.embeddingCoverage.enabled").value(false))
+                .andExpect(jsonPath("$.embeddingCoverage.eligible").value(0))
                 .andExpect(jsonPath("$.lastIndexingStatus").value("SUCCEEDED"));
     }
 

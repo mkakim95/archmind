@@ -6,13 +6,26 @@ import java.util.List;
 import java.util.UUID;
 import kz.kazdream.archmind.infrastructure.persistence.PgVectorCodec;
 import kz.kazdream.archmind.llm.EmbeddingProperties;
+import kz.kazdream.archmind.llm.application.port.out.EmbeddingCoverageStore;
 import kz.kazdream.archmind.llm.application.port.out.EmbeddingWorkStore;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
-public class JdbcEmbeddingWorkStore implements EmbeddingWorkStore {
+public class JdbcEmbeddingWorkStore implements EmbeddingWorkStore, EmbeddingCoverageStore {
+
+    private static final String ELIGIBLE_CHUNKS = """
+            WITH eligible AS (
+                SELECT chunk.id, chunk.content_hash
+                FROM active_code_chunk chunk
+                JOIN indexed_file file ON file.id = chunk.indexed_file_id
+                JOIN service_catalog_entry c ON c.service_id = chunk.service_id AND c.repository_id = file.repository_id
+                JOIN registered_service s ON s.id = c.service_id
+                WHERE chunk.service_id = :serviceId
+                  AND s.status = 'ACTIVE' AND c.last_indexing_status = 'SUCCEEDED'
+            )
+            """;
 
     private static final String LIVE_CLAIM = """
             FROM active_code_chunk chunk
@@ -24,9 +37,49 @@ public class JdbcEmbeddingWorkStore implements EmbeddingWorkStore {
             """;
 
     private final JdbcClient jdbc;
+    private final EmbeddingProperties properties;
 
-    public JdbcEmbeddingWorkStore(JdbcClient jdbc) {
+    public JdbcEmbeddingWorkStore(JdbcClient jdbc, EmbeddingProperties properties) {
         this.jdbc = jdbc;
+        this.properties = properties;
+    }
+
+    @Override
+    public Coverage coverage(UUID serviceId) {
+        return jdbc.sql(ELIGIBLE_CHUNKS + """
+                        SELECT count(*) AS eligible,
+                               count(*) FILTER (WHERE embedding.status = 'READY') AS ready,
+                               count(*) FILTER (WHERE embedding.status = 'PENDING') AS pending,
+                               count(*) FILTER (WHERE embedding.status = 'FAILED') AS failed
+                        FROM eligible
+                        LEFT JOIN chunk_embedding embedding ON embedding.chunk_id = eligible.id
+                          AND embedding.model_identifier = :modelIdentifier
+                          AND embedding.source_content_hash = eligible.content_hash
+                        """)
+                .param("serviceId", serviceId)
+                .param("modelIdentifier", EmbeddingProperties.APPROVED_MODEL)
+                .query((rs, row) -> new Coverage(properties.enabled(), rs.getLong("eligible"),
+                        rs.getLong("ready"), rs.getLong("pending"), rs.getLong("failed")))
+                .single();
+    }
+
+    @Override
+    public int requeueFailed(UUID serviceId) {
+        return jdbc.sql(ELIGIBLE_CHUNKS + """
+                        UPDATE chunk_embedding embedding
+                        SET status = 'PENDING', attempt_count = 0,
+                            requested_at = CURRENT_TIMESTAMP, available_at = CURRENT_TIMESTAMP,
+                            updated_at = CURRENT_TIMESTAMP, last_error = NULL,
+                            failed_at = NULL, ready_at = NULL, claim_at = NULL, claim_token = NULL
+                        FROM eligible
+                        WHERE embedding.chunk_id = eligible.id
+                          AND embedding.model_identifier = :modelIdentifier
+                          AND embedding.source_content_hash = eligible.content_hash
+                          AND embedding.status = 'FAILED'
+                        """)
+                .param("serviceId", serviceId)
+                .param("modelIdentifier", EmbeddingProperties.APPROVED_MODEL)
+                .update();
     }
 
     @Override

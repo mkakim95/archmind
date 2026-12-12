@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import kz.kazdream.archmind.llm.application.port.out.EmbeddingCoverageStore;
 import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogIndexingStatusPort;
 import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogFrontierUpdateOutcome;
 import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogIndexingStatusPort.IndexingStatusUpdate;
@@ -41,6 +42,7 @@ public class ServiceCatalogService
     private final IndexingSourceLifecyclePort indexingSourceLifecycle;
     private final KnowledgeSourceLifecyclePort knowledgeSourceLifecycle;
     private final ProjectionReadinessQueryPort projectionReadiness;
+    private final EmbeddingCoverageStore embeddings;
     private final Clock clock;
 
     @Autowired
@@ -52,6 +54,7 @@ public class ServiceCatalogService
             IndexingSourceLifecyclePort indexingSourceLifecycle,
             KnowledgeSourceLifecyclePort knowledgeSourceLifecycle,
             ProjectionReadinessQueryPort projectionReadiness,
+            EmbeddingCoverageStore embeddings,
             Clock clock) {
         this.repository = repository;
         this.groups = groups;
@@ -60,6 +63,7 @@ public class ServiceCatalogService
         this.indexingSourceLifecycle = indexingSourceLifecycle;
         this.knowledgeSourceLifecycle = knowledgeSourceLifecycle;
         this.projectionReadiness = projectionReadiness;
+        this.embeddings = embeddings;
         this.clock = clock;
     }
 
@@ -166,7 +170,7 @@ public class ServiceCatalogService
     @Override
     @Transactional(readOnly = true)
     public ServiceIndexingStatusView getIndexingStatus(UUID serviceId) {
-        return statusView(required(serviceId), projectionReadiness.status(serviceId));
+        return statusView(required(serviceId), projectionReadiness.status(serviceId), embeddings.coverage(serviceId));
     }
 
     @Override
@@ -320,7 +324,8 @@ public class ServiceCatalogService
 
     private static ServiceIndexingStatusView statusView(
             CatalogServiceConfiguration configuration,
-            ProjectionStatus projection) {
+            ProjectionStatus projection,
+            EmbeddingCoverageStore.Coverage coverage) {
         return new ServiceIndexingStatusView(
                 configuration.id(),
                 configuration.active(),
@@ -333,6 +338,7 @@ public class ServiceCatalogService
                 configuration.lastIndexingStatus().name(),
                 projection.availability().name(),
                 projection.indexedCommitSha(),
+                coverage,
                 configuration.updatedAt());
     }
 

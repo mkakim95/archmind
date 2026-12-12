@@ -203,7 +203,7 @@ single Spring Boot root resource without a separate frontend server:
 | --- | --- |
 | `/#/chat` | Select one or more active services, ask a question, and inspect answer evidence and an optional verified diagram |
 | `/#/services` | List, register, edit, activate, and manually reindex services |
-| `/#/services/{id}` | Inspect the last indexed commit, live/recent jobs, verified APIs, Kafka relations, tables, and service dependencies |
+| `/#/services/{id}` | Inspect the last indexed commit, semantic search coverage, live/recent jobs, verified APIs, Kafka relations, tables, and service dependencies |
 | `/#/settings` | Select, test, save, enable, and hot-apply an LLM provider without restarting ArchMind |
 
 When chat returns `INSUFFICIENT_DATA`, the reply explains which check prevented
@@ -216,6 +216,8 @@ The details view derives architecture sections from verified relation and
 interaction read models. Projection-backed REST and dependency sections expose
 their availability; a non-`READY` projection is never rendered as a factual
 empty list.
+The service page tracks semantic search separately. When enabled, pending
+chunks keep refreshing on a bounded timer after the source job finishes.
 Active indexing jobs are polled with a bounded timer that stops on a terminal
 state or when the view is left. The catalog reads every unfinished run through a
 single request, so watching an index costs the same whether the catalog holds
@@ -234,23 +236,25 @@ hide the textual answer or its evidence.
 
 ## Run locally
 
-The complete local stack contains ArchMind, PostgreSQL 18 with pgvector, and an
-OpenAI-compatible Ollama embedding endpoint. On first startup it also downloads
-the required 768-dimension `nomic-embed-text:v1.5` model into a persistent
-volume. Model-generated chat remains disabled until an operator enables a chat
-model on `/#/settings`; direct structured answers continue to work without one:
+Source indexing, structured answers and lexical search need only ArchMind and
+PostgreSQL 18 with pgvector. For a host-process run, start PostgreSQL and
+follow the application steps below. The Compose file starts dependencies by
+default and includes a commented application service. The full dependency
+stack also starts Ollama and downloads `nomic-embed-text:v1.5` and a chat model
+into a persistent volume. Model-generated chat remains disabled until an
+operator enables a chat model on `/#/settings`.
 
 ```bash
 docker compose up --build
 ```
 
-Open `http://localhost:8080/archmind/` after the `archmind` container becomes
-healthy. PostgreSQL data and the Ollama model are preserved in named volumes
-across restarts. View status and logs with:
+Open `http://localhost:8080/archmind/` after starting ArchMind. Named volumes
+preserve PostgreSQL data and the Ollama models across restarts. To check the
+dependencies, run the following commands.
 
 ```bash
 docker compose ps
-docker compose logs --follow archmind
+docker compose logs --follow postgres
 ```
 
 `docker compose down` stops the stack without deleting local data. To recreate
@@ -300,12 +304,11 @@ ARCHMIND_GITHUB_ACCESS_TOKEN=your-token docker compose up --build
 
 ### IntelliJ Spring Boot run
 
-When ArchMind runs from IntelliJ instead of the application container, start
-only its dependencies:
+For a local IntelliJ run with semantic search disabled, start PostgreSQL and
+build the frontend.
 
 ```bash
-docker compose up -d postgres ollama
-docker compose run --rm ollama-model
+docker compose up -d postgres
 ./mvnw process-resources
 ```
 
@@ -316,9 +319,16 @@ environment variables in the Spring Boot run configuration:
 DB_URL=jdbc:postgresql://localhost:5432/archmind
 DB_USERNAME=archmind
 DB_PASSWORD=archmind-local
-ARCHMIND_EMBEDDING_ENABLED=true
-ARCHMIND_EMBEDDING_BASE_URL=http://localhost:11434/v1
+ARCHMIND_EMBEDDING_ENABLED=false
 ```
+
+Embedding processing and semantic queries are disabled by default. To use
+local Ollama, run `docker compose up -d ollama` and
+`docker compose run --rm ollama-model`. Configure an approved endpoint
+(`ARCHMIND_EMBEDDING_BASE_URL=http://localhost:11434/v1` for local Ollama),
+set `ARCHMIND_EMBEDDING_ENABLED=true` and restart ArchMind. Existing pending
+work resumes without another index. The commented Compose application
+example explicitly enables this option for its Ollama service.
 
 `process-resources` builds Vue and copies `frontend/dist` into the Spring Boot
 static resource output. Restart Spring Boot after rebuilding the frontend
@@ -476,7 +486,8 @@ controller-relative paths are:
 | `PUT /api/services/{id}` | Replace mutable catalog configuration |
 | `DELETE /api/services/{id}` | Remove a service and its ArchMind-owned indexed data |
 | `PATCH /api/services/{id}/activation` | Activate or deactivate a service |
-| `GET /api/services/{id}/status` | Read activation and indexing status |
+| `GET /api/services/{id}/status` | Read activation, indexing status, projection status and `embeddingCoverage` |
+| `POST /api/services/{id}/embeddings/retry` | Requeue failed current embeddings for one active service and return `{"requeued": 2}` (example) |
 | `POST /api/services/{id}/reindex` | Request a commit-pinned full reindex |
 | `GET /api/services/{id}/indexing-jobs` | List recent durable indexing jobs |
 | `GET /api/services/{id}/indexing-jobs/{jobId}` | Inspect job progress and failure status |
@@ -748,12 +759,22 @@ That pass moves no file counter, so the job publishes it as `contextTotalFiles`
 and `contextReadFiles`: a run that spends minutes there is visibly working
 instead of appearing stuck at zero.
 
-Analysis creates `PENDING` embedding work and stops at `EMBEDDING_PENDING`.
-Step 7 leases that work in bounded, idempotent batches and advances the job to
-`COMPLETED` only after every current chunk is durably `READY`; only that
-transition advances the catalog's last indexed commit. Exact matching vectors
-are reused during file replacement, while removed or renamed-file vectors are
-deleted before they can be retrieved.
+After successful analysis, the indexer completes the job and advances the
+branch in one transaction. A current publication updates the catalog commit
+and requests architecture reconciliation. Structured and lexical queries
+can use the published evidence while the embedding worker processes
+`PENDING` chunks independently. Semantic retrieval uses only `READY` vectors
+for the approved model with the current content hash. Unchanged files keep
+their original commit and source ranges. Replacing a file retires its old
+chunks and rejects late vectors for them.
+
+`GET /api/services/{id}/status` returns `embeddingCoverage` with `enabled`,
+`eligible`, `ready`, `pending` and `failed`. The eligible total counts all
+active chunks in the service's currently published repository. It is zero
+for an empty publication. Missing or mismatched vectors can leave a gap
+between that total and the three counts. The service page reports disabled,
+catching up, ready, incomplete or no eligible chunks separately from the
+source job. Ready requires a matching vector for every eligible chunk.
 
 The embedding contract is fixed to the company-managed
 `nomic-embed-text:v1.5` deployment, version `1.5.0`, 768 dimensions, and cosine
@@ -787,9 +808,23 @@ since repeating deterministic analyzer failures would not change the outcome.
 - `FAILED` is terminal. Correct the repository, parser, or provider condition,
   then request a manual full index at the current branch head. A job that failed
   on `INDEXING_FILE_FAILURE_LIMIT` names the files in the job log.
-- `EMBEDDING_PENDING` means analysis is durable but current chunks are not all
-  READY. Restore the approved endpoint; never advance the catalog or edit
-  vector rows manually.
+- A transient embedding error retries after `ARCHMIND_EMBEDDING_RETRY_DELAY`
+  (default `30s`). A permanent error or exhaustion of
+  `ARCHMIND_EMBEDDING_MAX_ATTEMPTS` (default `5`) marks only the embedding
+  `FAILED`. Restore the endpoint and select **Retry failed embeddings** on
+  the service page or send `POST /api/services/{id}/embeddings/retry`.
+  This resets attempts, lease, errors and timing only for matching failed
+  rows. Repeating the request returns zero until another failure. The job,
+  published commit and projection stay unchanged. Disabling the worker
+  leaves pending work dormant. Retry currently requires an authenticated
+  session and an active service. Before granting company access, enforce
+  the service maintainer permission on this operation as part of plan C.
+- During upgrade, stop old writers before starting the new version. Legacy
+  `EMBEDDING_PENDING` jobs receive `LEGACY_REINDEX_REQUIRED`. If a later
+  successful publication cannot be verified, ArchMind hides the uncertain
+  index and schedules a full rebuild at the provider's branch head. Source
+  lookup retries survive a restart. After a cancelled or terminally failed
+  rebuild, request a manual full index.
 - During a PostgreSQL outage, restore the same persistent database and restart
   one ArchMind instance. Flyway validates before work resumes.
 - A chat timeout returns `CHAT_PROVIDER_FAILURE`; it never fabricates or

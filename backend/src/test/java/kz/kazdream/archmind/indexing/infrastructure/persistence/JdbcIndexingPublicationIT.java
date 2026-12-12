@@ -23,6 +23,7 @@ import kz.kazdream.archmind.indexing.domain.IndexingProgress;
 import kz.kazdream.archmind.indexing.domain.IndexingTrigger;
 import kz.kazdream.archmind.indexing.infrastructure.IndexingProperties;
 import kz.kazdream.archmind.linking.application.port.in.ArchitectureReconciliationRequestPort;
+import kz.kazdream.archmind.llm.EmbeddingProperties;
 import kz.kazdream.archmind.llm.infrastructure.JdbcEmbeddingWorkStore;
 import kz.kazdream.archmind.servicecatalog.application.ServiceCatalogService;
 import kz.kazdream.archmind.servicecatalog.infrastructure.persistence.JdbcServiceCatalogRepository;
@@ -53,7 +54,7 @@ class JdbcIndexingPublicationIT {
             System.getenv("FACT_TEST_DB_USER"), System.getenv("FACT_TEST_DB_PASSWORD"));
     private final DataSourceTransactionManager transactions = new DataSourceTransactionManager(db);
     private final JdbcClient jdbc = JdbcClient.create(db);
-    private final JdbcEmbeddingWorkStore embeddings = new JdbcEmbeddingWorkStore(jdbc);
+    private final JdbcEmbeddingWorkStore embeddings = new JdbcEmbeddingWorkStore(jdbc, mock(EmbeddingProperties.class));
     private final JdbcIndexingJobRepository jobs = new JdbcIndexingJobRepository(jdbc);
     private final JdbcServiceCatalogRepository catalog = new JdbcServiceCatalogRepository(jdbc);
     private final JdbcLegacyIndexRecoveryStore recovery = new JdbcLegacyIndexRecoveryStore(jdbc);
@@ -61,7 +62,7 @@ class JdbcIndexingPublicationIT {
             Duration.ofMinutes(2), Duration.ofSeconds(2), Duration.ofSeconds(30), 5, false,
             DataSize.ofMegabytes(1), 4, null, null, "nomic-embed-text:v1.5");
     private final ServiceCatalogService services = new ServiceCatalogService(
-            catalog, null, null, null, null, null, null, Clock.systemUTC());
+            catalog, null, null, null, null, null, null, embeddings, Clock.systemUTC());
     private final IndexingJobLifecycle lifecycle = new IndexingJobLifecycle(
             jobs, services, ArchitectureReconciliationRequestPort.noop(), settings);
     private TransactionStatus transaction;

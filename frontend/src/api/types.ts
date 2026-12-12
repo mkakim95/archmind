@@ -70,7 +70,16 @@ export interface ServiceDraft {
   active: boolean
 }
 
+export interface EmbeddingCoverage {
+  enabled: boolean
+  eligible: number
+  ready: number
+  pending: number
+  failed: number
+}
+
 export interface ServiceIndexingStatus {
+  embeddingCoverage: EmbeddingCoverage
   serviceId: string
   active: boolean
   automaticIndexingAvailable: boolean

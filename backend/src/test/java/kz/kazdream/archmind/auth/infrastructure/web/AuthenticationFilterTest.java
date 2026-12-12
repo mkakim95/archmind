@@ -37,6 +37,7 @@ class AuthenticationFilterTest {
         "DELETE, /api/services/8b1f",
         "POST,   /api/chat/messages",
         "POST,   /api/services/8b1f/reindex",
+        "POST,   /api/services/8b1f/embeddings/retry",
         "GET,    /api/services",
         "GET,    /actuator/prometheus",
         "GET,    /actuator/metrics",

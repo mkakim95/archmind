@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.UUID;
 import kz.kazdream.archmind.indexing.application.IndexingJobLifecycle;
 import kz.kazdream.archmind.indexing.domain.IndexingCancellation;
+import kz.kazdream.archmind.llm.application.port.out.EmbeddingCoverageStore;
+import kz.kazdream.archmind.servicecatalog.application.CatalogServiceReference;
 import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogLookup;
 import kz.kazdream.archmind.servicecatalog.application.port.out.ManualFullReindexPort;
 import org.springframework.http.HttpStatus;
@@ -23,25 +25,40 @@ public class IndexingJobController {
     private final IndexingJobLifecycle jobs;
     private final CatalogLookup catalog;
     private final ManualFullReindexPort manualReindex;
+    private final EmbeddingCoverageStore embeddings;
 
     public IndexingJobController(
             IndexingJobLifecycle jobs,
             CatalogLookup catalog,
-            ManualFullReindexPort manualReindex) {
+            ManualFullReindexPort manualReindex,
+            EmbeddingCoverageStore embeddings) {
         this.jobs = jobs;
         this.catalog = catalog;
         this.manualReindex = manualReindex;
+        this.embeddings = embeddings;
     }
 
     @PostMapping("/reindex")
     public ResponseEntity<ManualFullReindexPort.ReindexReceipt> reindex(
             @PathVariable UUID serviceId) {
+        return ResponseEntity.accepted().body(manualReindex.request(requireActiveService(serviceId)));
+    }
+
+    public record EmbeddingRetryReceipt(int requeued) {}
+
+    @PostMapping("/embeddings/retry")
+    public EmbeddingRetryReceipt retryEmbeddings(@PathVariable UUID serviceId) {
+        requireActiveService(serviceId);
+        return new EmbeddingRetryReceipt(embeddings.requeueFailed(serviceId));
+    }
+
+    private CatalogServiceReference requireActiveService(UUID serviceId) {
         var service = catalog.findService(serviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "service not found"));
         if (!service.active()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "inactive services cannot be reindexed");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "service is inactive");
         }
-        return ResponseEntity.accepted().body(manualReindex.request(service));
+        return service;
     }
 
     @GetMapping("/indexing-jobs")
