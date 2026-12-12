@@ -18,6 +18,8 @@ final class JavaRestCapabilityExtractors {
                 new OpenFeignCapabilityExtractor(outbound),
                 new RestTemplateCapabilityExtractor(outbound),
                 new WebClientCapabilityExtractor(outbound),
+                new RestClientCapabilityExtractor(outbound),
+                new HttpInterfaceCapabilityExtractor(outbound),
                 new UnsupportedHttpClientCapabilityExtractor(
                         new HttpClientExtensionRegistry()));
     }

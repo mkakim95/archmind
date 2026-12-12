@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 public final class JavaRestFileAnalyzer implements FileAnalyzer.EvidenceBased {
 
     static final String ANALYZER_NAME = "java-rest";
-    static final String VERSION = "3.0.0";
+    static final String VERSION = "3.1.0";
 
     private final boolean selectedEnvironment;
     private final JavaParser parser;

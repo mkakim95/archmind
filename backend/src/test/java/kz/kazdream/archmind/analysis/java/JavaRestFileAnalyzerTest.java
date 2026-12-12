@@ -32,13 +32,13 @@ class JavaRestFileAnalyzerTest {
                 fixture("analysis/rest/HttpClientsFixture.java"));
 
         assertThat(analyzer.name()).isEqualTo("java-rest");
-        assertThat(analyzer.version()).isEqualTo("3.0.0");
+        assertThat(analyzer.version()).isEqualTo("3.1.0");
         assertThat(new AnalyzerPipeline(List.of(analyzer)).parserVersion(file))
-                .isEqualTo("java-rest@3.0.0");
+                .isEqualTo("java-rest@3.1.0");
 
         FileAnalysisResult result = analyzer.analyze(file);
         assertThat(AnalyzerPipeline.sha256(result.toString()))
-                .isEqualTo("ae9574961f5364bff4d5d23ba1fad46bb9b83a4cbe0556bfacf48cac4f39650a");
+                .isEqualTo("506d507c76851501bf8fef211649c3364c65b6b93468c126f00b1a293203718c");
         assertThat(result.nodes().stream()
                 .filter(node -> node.type() == NodeType.CODE_SYMBOL)
                 .map(JavaRestFileAnalyzerTest::capability)

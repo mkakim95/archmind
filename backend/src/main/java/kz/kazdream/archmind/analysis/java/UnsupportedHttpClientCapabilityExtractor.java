@@ -4,6 +4,7 @@ import static kz.kazdream.archmind.analysis.java.JavaRestFactSupport.evidence;
 import static kz.kazdream.archmind.analysis.java.JavaRestFactSupport.linkedAttributes;
 
 import com.github.javaparser.ast.ImportDeclaration;
+import com.github.javaparser.ast.Node;
 import kz.kazdream.archmind.analysis.support.AnalysisJson;
 import kz.kazdream.archmind.indexing.application.AnalyzerPipeline;
 import kz.kazdream.archmind.indexing.domain.analysis.AnalyzedEvidence;
@@ -25,6 +26,20 @@ final class UnsupportedHttpClientCapabilityExtractor
     @Override
     public void extract(JavaRestExtractionInput input, JavaAnalysisCollector facts) {
         analyzeUnsupportedClients(input.ast(), facts);
+    }
+
+    static void unsupported(JavaRestExtractionInput input, JavaAnalysisCollector facts, Node site,
+                            String extension, String reason) {
+        var ast = input.ast();
+        String key = "unsupported-http-client:" + AnalyzerPipeline.sha256(
+                ast.file().path() + ":" + extension + ":" + site.getRange() + ":" + reason);
+        facts.addNode(new AnalyzedNode(NodeType.CODE_SYMBOL, key, extension,
+                AnalysisJson.object(linkedAttributes(
+                        "kind", "UNSUPPORTED_HTTP_CLIENT",
+                        "analysisStatus", "UNSUPPORTED",
+                        "clientExtension", extension,
+                        "unresolvedReason", reason)),
+                evidence(ast.file(), ast.line(site, true), ast.line(site, false), 1.0, key)));
     }
 
     private void analyzeUnsupportedClients(
