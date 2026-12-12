@@ -159,6 +159,116 @@ describe('ServiceDetailsView', () => {
     }
   })
 
+  it('refreshes the whole publication once when a semantic tick discovers a new commit', async () => {
+    vi.useFakeTimers()
+    try {
+      const second = catalogService({ lastIndexedCommit: 'bbbbbbbbbbbbbbbb', language: 'Kotlin' })
+      const jobs = deferred<ReturnType<typeof indexingJob>[]>()
+      const facts = deferred<VerifiedDiagram | null>()
+      vi.mocked(getServiceStatus).mockResolvedValueOnce(semanticStatus(pending))
+        .mockResolvedValue({ ...semanticStatus(pending), lastIndexedCommit: second.lastIndexedCommit })
+      vi.mocked(generateDiagram).mockResolvedValueOnce(architectureDiagram())
+      const wrapper = mountPublishedService()
+      await flushPromises()
+      expect(wrapper.text()).toContain('GET/orders/{id}')
+      vi.mocked(getService).mockResolvedValue(second)
+      vi.mocked(listIndexingJobs).mockReturnValue(jobs.promise)
+      vi.mocked(generateDiagram).mockReturnValue(facts.promise)
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS)
+      // While B's history is in flight, the commit must still agree with A's facts.
+      expect(wrapper.text()).toContain('0123456789')
+      expect(wrapper.text()).not.toContain('bbbbbbbbbb')
+      jobs.resolve([indexingJob({ id: 'next', type: 'INCREMENTAL', targetCommit: second.lastIndexedCommit! })])
+      await flushPromises()
+      expect(wrapper.text()).toContain('bbbbbbbbbb')
+      expect(wrapper.text()).toContain('Kotlin')
+      expect(wrapper.get('.job-list').text()).toContain('Incremental')
+      expect(wrapper.text()).not.toContain('GET/orders/{id}')
+      const next = architectureDiagram()
+      next.nodes.find(node => node.id === 'api-node')!.label = 'GET /resources'
+      facts.resolve(next)
+      await flushPromises()
+      expect(wrapper.text()).toContain('GET/resources')
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 3)
+      expect(getService).toHaveBeenCalledTimes(2)
+      expect(listIndexingJobs).toHaveBeenCalledTimes(2)
+      expect(generateDiagram).toHaveBeenCalledTimes(2)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts following an external job and ignores a late diagram from the previous publication', async () => {
+    vi.useFakeTimers()
+    try {
+      const previous = deferred<VerifiedDiagram | null>()
+      vi.mocked(generateDiagram).mockReturnValueOnce(previous.promise)
+      vi.mocked(getServiceStatus).mockResolvedValueOnce(semanticStatus(pending))
+        .mockResolvedValue({ ...semanticStatus({ ...ready, ready: 0, eligible: 0 }), lastIndexingStatus: 'RUNNING' })
+      const wrapper = mountPublishedService()
+      await flushPromises()
+      const active = indexingJob({ id: 'external', status: 'RUNNING', finishedAt: null })
+      vi.mocked(getService).mockResolvedValue(catalogService({ lastIndexingStatus: 'RUNNING' }))
+      vi.mocked(listIndexingJobs).mockResolvedValue([active])
+      vi.mocked(getIndexingJob).mockResolvedValue(active)
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 3)
+      previous.resolve(architectureDiagram())
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('GET/orders/{id}')
+      expect(wrapper.get('.current-job .status-badge').text()).toContain('Indexing')
+      expect(getIndexingJob).toHaveBeenCalledWith('orders', 'external')
+      expect(getServiceStatus).toHaveBeenCalledTimes(2)
+      expect(getService).toHaveBeenCalledTimes(2)
+      expect(listIndexingJobs).toHaveBeenCalledTimes(2)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('drops a late publication refresh after navigation, including any job it would start', async () => {
+    vi.useFakeTimers()
+    try {
+      const late = deferred<ReturnType<typeof indexingJob>[]>()
+      vi.mocked(getServiceStatus).mockResolvedValueOnce(semanticStatus(pending))
+        .mockResolvedValueOnce({ ...semanticStatus(), lastIndexingStatus: 'RUNNING' })
+        .mockResolvedValue(semanticStatus(ready, 'other'))
+      const wrapper = mountPublishedService()
+      await flushPromises()
+      vi.mocked(getService).mockResolvedValueOnce(catalogService({ lastIndexingStatus: 'RUNNING' }))
+        .mockResolvedValue(catalogService({ id: 'other', name: 'Other' }))
+      vi.mocked(listIndexingJobs).mockReturnValueOnce(late.promise).mockResolvedValue([])
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS)
+      expect(listIndexingJobs).toHaveBeenCalledTimes(2)
+      params.id = 'other'
+      await flushPromises()
+      late.resolve([indexingJob({ status: 'RUNNING', finishedAt: null })])
+      await flushPromises()
+      expect(wrapper.text()).toContain('Other')
+      expect(wrapper.text()).toContain('Semantic search ready')
+      expect(getIndexingJob).not.toHaveBeenCalled()
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the terminal job if refreshed history still contains its running state', async () => {
+    const active = indexingJob({ status: 'RUNNING', finishedAt: null })
+    const service = catalogService({ lastIndexingStatus: 'RUNNING' })
+    vi.mocked(getService).mockResolvedValueOnce(service).mockResolvedValue(catalogService())
+    vi.mocked(listServices).mockResolvedValue([service])
+    vi.mocked(listIndexingJobs).mockResolvedValueOnce([active]).mockResolvedValue([active])
+    vi.mocked(getIndexingJob).mockResolvedValueOnce(indexingJob()).mockReturnValue(deferred<never>().promise)
+    vi.mocked(generateDiagram).mockResolvedValue(null)
+    const wrapper = mount(ServiceDetailsView, { global })
+    await flushPromises()
+    expect(wrapper.get('.current-job .status-badge').text()).toContain('Completed')
+    expect(getIndexingJob).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
   it('does not restart semantic polling if the retry completes after leaving the page', async () => {
     const late = deferred<{ requeued: number }>()
     vi.mocked(retryEmbeddings).mockReturnValueOnce(late.promise)
@@ -350,7 +460,7 @@ describe('ServiceDetailsView', () => {
     expect(vi.mocked(listIndexingJobs)).toHaveBeenCalledTimes(2)
   })
 
-  it('re-reads the service row at a transition instead of on every tick', async () => {
+  it('reads disabled coverage when opening a running job, without duplicating each job poll', async () => {
     const service = catalogService({ lastIndexingStatus: 'RUNNING' })
     const runningJob = indexingJob({
       status: 'RUNNING',
@@ -364,7 +474,7 @@ describe('ServiceDetailsView', () => {
     vi.mocked(getIndexingJob).mockResolvedValue(runningJob)
     vi.mocked(getServiceStatus).mockResolvedValue({
       serviceId: 'orders',
-      embeddingCoverage: ready,
+      embeddingCoverage: { enabled: false, eligible: 0, ready: 0, pending: 0, failed: 0 },
       active: true,
       automaticIndexingAvailable: true,
       language: service.language,
@@ -378,15 +488,20 @@ describe('ServiceDetailsView', () => {
     vi.mocked(generateDiagram).mockResolvedValue(null)
     vi.useFakeTimers()
     try {
-      mount(ServiceDetailsView, { global })
+      const wrapper = mount(ServiceDetailsView, { global })
       await flushPromises()
+      expect(wrapper.text()).toContain('Semantic search disabled')
+      expect(wrapper.text()).toContain('Indexing')
       await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 3)
       await flushPromises()
 
       // The polled job is already a live status. Asking for the service row beside every tick
       // doubled the traffic of a page that is watched for the whole length of a run.
       expect(vi.mocked(getIndexingJob).mock.calls.length).toBeGreaterThan(1)
-      expect(vi.mocked(getServiceStatus)).not.toHaveBeenCalled()
+      expect(getServiceStatus).toHaveBeenCalledOnce()
+      expect(getService).toHaveBeenCalledOnce()
+      expect(listIndexingJobs).toHaveBeenCalledOnce()
+      wrapper.unmount()
     } finally {
       vi.useRealTimers()
     }

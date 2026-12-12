@@ -15,6 +15,7 @@ import type {
   EmbeddingCoverage,
   IndexingJob,
   ProjectionAvailability,
+  ServiceIndexingStatus,
   VerifiedDiagram,
 } from '@/api/types'
 import ArchitectureSummaryCard from '@/components/ArchitectureSummaryCard.vue'
@@ -171,17 +172,57 @@ const semanticCounts = computed(() => {
   return t('details.semanticCounts', { ready, eligible, pending, failed })
 })
 
+function samePublication(current: CatalogService, status: ServiceIndexingStatus) {
+  return current.lastIndexedCommit === status.lastIndexedCommit
+    && current.lastIndexingStatus === status.lastIndexingStatus
+    && current.active === status.active
+    && current.architectureProjectionStatus === status.architectureProjectionStatus
+    && current.architectureProjectionCommit === status.architectureProjectionCommit
+}
+
+async function readSnapshot(requestedId: string) {
+  const [updatedService, recentJobs] = await Promise.all([
+    getService(requestedId),
+    listIndexingJobs(requestedId, 20),
+  ])
+  return { updatedService, recentJobs }
+}
+
+function applySnapshot({ updatedService, recentJobs }: Awaited<ReturnType<typeof readSnapshot>>) {
+  service.value = updatedService
+  jobs.value = recentJobs
+  factsDiagram.value = null
+  dependencyProjectionAvailability.value = null
+  beginPollingLatestActiveJob()
+  void loadArchitecture()
+}
+
+async function readSemanticStatus() {
+  const requestedId = serviceId.value
+  const generation = loadGeneration
+  const status = await getServiceStatus(requestedId)
+  // A different operator or webhook may have published or started a run during catch-up.
+  // Fetch the matching history before replacing any metadata shown with the old facts.
+  const changed = isCurrentLoad(generation, requestedId) && service.value
+    && !poller.running.value && !samePublication(service.value, status)
+  const snapshot = changed ? await readSnapshot(requestedId) : null
+  return { status, snapshot }
+}
+
 // A source job can finish long before the last vector. This poll never blocks reindexing.
 const statusPoller = useBoundedPoll(
-  () => getServiceStatus(serviceId.value),
+  readSemanticStatus,
   {
-    shouldContinue: ({ embeddingCoverage }) => embeddingCoverage.enabled && embeddingCoverage.pending > 0,
-    onValue: (status) => {
+    shouldContinue: ({ status, snapshot }) =>
+      (status.embeddingCoverage.enabled && status.embeddingCoverage.pending > 0)
+      || Boolean(snapshot && !samePublication(snapshot.updatedService, status)),
+    onValue: ({ status, snapshot }) => {
       if (status.serviceId !== serviceId.value || !service.value) return
       coverageError.value = ''
-      const { serviceId: _, embeddingCoverage, ...metadata } = status
-      coverage.value = embeddingCoverage
-      service.value = { ...service.value, ...metadata }
+      if (snapshot && !poller.running.value) applySnapshot(snapshot)
+      coverage.value = snapshot && !samePublication(snapshot.updatedService, status)
+        ? null
+        : status.embeddingCoverage
     },
     onError: () => {
       coverageError.value = t('details.semanticError')
@@ -200,9 +241,10 @@ const poller = useBoundedPoll(
       // moves between states, which is the one moment worth a second request.
       const changed = job.status !== lastPolledStatus
       lastPolledStatus = job.status
-      if (changed) statusPoller.start()
       if (!ACTIVE_JOB_STATUSES.has(job.status)) {
-        void refreshAfterTerminalStatus()
+        void refreshAfterTerminalStatus(job)
+      } else if (changed) {
+        statusPoller.start()
       }
     },
     onError: (error) => {
@@ -239,18 +281,11 @@ async function load() {
   architectureNotice.value = ''
   architectureIncomplete.value = false
   try {
-    const [loadedService, catalog, recentJobs] = await Promise.all([
-      getService(requestedId),
-      listServices(),
-      listIndexingJobs(requestedId, 20),
-    ])
+    const [snapshot, catalog] = await Promise.all([readSnapshot(requestedId), listServices()])
     if (!isCurrentLoad(generation, requestedId)) return
-    service.value = loadedService
     allServices.value = catalog
-    jobs.value = recentJobs
-    beginPollingLatestActiveJob()
-    if (!poller.running.value) statusPoller.start()
-    void loadArchitecture(generation, loadedService, catalog)
+    applySnapshot(snapshot)
+    statusPoller.start()
   } catch (error) {
     if (!isCurrentLoad(generation, requestedId)) return
     pageError.value = errorMessage(error, t('details.loadError'))
@@ -259,15 +294,12 @@ async function load() {
   }
 }
 
-async function loadArchitecture(
-  generation = loadGeneration,
-  targetService = service.value,
-  catalog = allServices.value,
-) {
+async function loadArchitecture() {
+  const generation = loadGeneration
+  const targetService = service.value
   const requestedId = serviceId.value
-  if (!targetService || targetService.id !== requestedId || !isCurrentLoad(generation, requestedId)) {
-    return
-  }
+  if (!targetService || targetService.id !== requestedId) return
+  const current = () => isCurrentLoad(generation, requestedId) && service.value === targetService
   if (!targetService.active) {
     architectureLoading.value = false
     architectureError.value = t('details.activateForArchitecture')
@@ -279,22 +311,22 @@ async function loadArchitecture(
   architectureIncomplete.value = false
   dependencyProjectionAvailability.value = null
   try {
-    const facts = await loadArchitectureFacts(targetService, catalog)
-    if (!isCurrentLoad(generation, requestedId)) return
+    const facts = await loadArchitectureFacts(targetService, allServices.value)
+    if (!current()) return
     factsDiagram.value = facts.diagram
     dependencyProjectionAvailability.value = facts.projectionAvailability
     architectureNotice.value = facts.notice
     architectureError.value = facts.error
     architectureIncomplete.value = facts.incomplete
   } catch (error) {
-    if (!isCurrentLoad(generation, requestedId)) return
+    if (!current()) return
     architectureError.value = errorMessage(
       error,
       t('details.factsLoadError'),
     )
     architectureIncomplete.value = true
   } finally {
-    if (isCurrentLoad(generation, requestedId)) architectureLoading.value = false
+    if (current()) architectureLoading.value = false
   }
 }
 
@@ -413,8 +445,7 @@ async function cancelCurrentRun() {
       if (!poller.running.value) poller.start()
     } else {
       poller.stop()
-      statusPoller.start()
-      await refreshAfterTerminalStatus()
+      await refreshAfterTerminalStatus({ ...job, status: outcome.status })
     }
   } catch (error) {
     if (!isCurrentLoad(generation, requestedId)) return
@@ -442,22 +473,26 @@ async function retryFailedEmbeddings() {
   }
 }
 
-async function refreshAfterTerminalStatus() {
+async function refreshAfterTerminalStatus(terminal: IndexingJob) {
   const requestedId = serviceId.value
   const generation = loadGeneration
+  statusPoller.stop()
+  coverage.value = null
   try {
-    const [updatedService, recentJobs] = await Promise.all([
-      getService(requestedId),
-      listIndexingJobs(requestedId, 20),
-    ])
+    const snapshot = await readSnapshot(requestedId)
     if (!isCurrentLoad(generation, requestedId)) return
-    service.value = updatedService
-    jobs.value = recentJobs
-    if (updatedService.lastIndexingStatus === 'SUCCEEDED') {
-      void loadArchitecture(generation, updatedService, allServices.value)
-    }
+    // A lagging history must not restart the run we just saw finish. Reopened jobs
+    // reuse the ID but carry a new acceptance time.
+    snapshot.recentJobs = snapshot.recentJobs.map(job =>
+      job.id === terminal.id && job.acceptedAt === terminal.acceptedAt && ACTIVE_JOB_STATUSES.has(job.status)
+        ? terminal
+        : job,
+    )
+    applySnapshot(snapshot)
   } catch {
     // Keep the terminal job already returned by the polling endpoint visible.
+  } finally {
+    if (isCurrentLoad(generation, requestedId)) statusPoller.start()
   }
 }
 
