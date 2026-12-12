@@ -48,6 +48,12 @@ management:
         enabled: true
 
 archmind:
+  discovery:
+    enabled: ${ARCHMIND_DISCOVERY_ENABLED:false}
+    scheduling-enabled: ${ARCHMIND_DISCOVERY_SCHEDULING_ENABLED:false}
+    poll-delay: ${ARCHMIND_DISCOVERY_POLL_DELAY:5s}
+    reconciliation-enabled: ${ARCHMIND_DISCOVERY_RECONCILIATION_ENABLED:false}
+    reconciliation-interval: ${ARCHMIND_DISCOVERY_RECONCILIATION_INTERVAL:15m}
   mcp:
     enabled: ${ARCHMIND_MCP_ENABLED:false}
     token: ${ARCHMIND_MCP_TOKEN:}
