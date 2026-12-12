@@ -1,7 +1,7 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 
 import { safeRedirect } from '@/auth/redirect'
-import { authenticated, ensureSession } from '@/auth/session'
+import { authenticated, ensureSession, session } from '@/auth/session'
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -52,6 +52,12 @@ const router = createRouter({
       path: '/services',
       name: 'services',
       component: () => import('../views/ServicesView.vue'),
+    },
+    {
+      path: '/services/discovery',
+      name: 'discovery',
+      component: () => import('../views/DiscoveryView.vue'),
+      beforeEnter: () => session.value?.discoveryAdmin ? true : { name: 'services' },
     },
     {
       path: '/services/:id',

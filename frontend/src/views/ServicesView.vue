@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
-import { signedInAs } from '@/auth/session'
+import { session, signedInAs } from '@/auth/session'
 import GroupForm from '@/components/GroupForm.vue'
 import IndexingFailureDialog from '@/components/IndexingFailureDialog.vue'
 import OdometerNumber from '@/components/OdometerNumber.vue'
@@ -545,6 +545,9 @@ function errorMessage(error: unknown, fallback: string): string {
         <p class="page-intro">{{ t('services.description') }}</p>
       </div>
       <div class="page-heading__actions">
+        <RouterLink v-if="session?.discoveryAdmin" class="button button--ghost" to="/services/discovery">
+          {{ t('discovery.title') }}
+        </RouterLink>
         <button class="button button--ghost" type="button" @click="openCreateGroup">
           <span aria-hidden="true">＋</span>
           {{ t('groups.newGroup') }}

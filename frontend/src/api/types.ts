@@ -7,6 +7,7 @@ export type SourceProvider = 'GITLAB' | 'GITHUB' | 'GITEA'
  */
 export interface SessionView {
   authenticated: boolean
+  discoveryAdmin?: boolean
   username: string | null
   expiresAt: string | null
 }
@@ -409,4 +410,65 @@ export interface ApiErrorResponse {
   path?: string
   instance?: string
   fieldErrors?: Record<string, string>
+}
+
+export type DiscoveryState = 'QUEUED' | 'RUNNING' | 'RETRYABLE' | 'COMPLETE' | 'FAILED'
+
+export interface DiscoveryDraft {
+  provider: SourceProvider
+  namespace: string
+  targetGroupId: string | null
+  intervalHours: number
+  enabled: boolean
+}
+
+export interface DiscoverySubscription extends DiscoveryDraft {
+  id: string
+  inheritedAccess: number
+  nextDueAt: string | null
+  latestScanId: string | null
+  latestState: DiscoveryState | null
+  lastCompleteScanId: string | null
+  failureCode: string | null
+}
+
+export interface DiscoveryEntry {
+  projectId: number
+  fullName: string
+  repositoryUrl: string
+  defaultBranch: string | null
+  archived: boolean
+  empty: boolean
+  fork: boolean
+  decision: 'NEW' | 'NAME_CONFLICT' | 'EXISTING' | 'INACTIVE' | 'DRIFT' | 'FORK' | 'EMPTY' | 'ARCHIVED' | 'MISSING_BRANCH'
+  reasons: string[]
+}
+
+export interface DiscoveryScan {
+  id: string
+  subscriptionId: string
+  state: DiscoveryState
+  failureCode: string | null
+  createdAt: string
+  finishedAt: string | null
+  importable: boolean
+  total: number
+  items: DiscoveryEntry[]
+}
+
+export interface ImportSummary {
+  id: string
+  scanId: string
+}
+
+export interface ImportReceipt extends ImportSummary {
+  items: Array<{
+    projectId: number
+    name: string
+    state: 'PENDING' | 'REGISTERED' | 'QUEUED' | 'FAILED'
+    serviceId: string | null
+    jobId: string | null
+    jobStatus: string | null
+    errorCode: string | null
+  }>
 }
