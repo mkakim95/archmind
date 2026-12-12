@@ -13,6 +13,7 @@ import kz.kazdream.archmind.indexing.domain.IndexingJob;
 import kz.kazdream.archmind.indexing.domain.IndexingJobType;
 import kz.kazdream.archmind.indexing.domain.IndexingProgress;
 import kz.kazdream.archmind.indexing.domain.IndexingTrigger;
+import kz.kazdream.archmind.servicecatalog.application.CatalogServiceReference;
 import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogIndexingStatusPort;
 import kz.kazdream.archmind.source.application.PushWebhookService;
 import kz.kazdream.archmind.source.application.SourceRepositoryClients;
@@ -164,6 +165,30 @@ class JdbcWebhookConvergenceIT extends IndexDatabase {
         assertThat(stage.tryDelete(stale.id(), stale.claimToken(), "src/example.txt")).isFalse();
         assertThat(jdbc.sql("SELECT head_commit_sha FROM repository_branch").query(String.class).single())
                 .isEqualTo(A);
+    }
+
+    @Test
+    void scheduledCheckRecoversMissingDeliveryAndSubsequentRewrite() {
+        var reference = new CatalogServiceReference(service, "source-service", REPO.provider(),
+                REPO.repositoryUrl(), REPO.requireProjectId(), "main", true);
+        head.set(A);
+        scheduler.reconcile(reference);
+        assertThat(jobs.findActive()).isEmpty();
+        head.set(B);
+        scheduler.reconcile(reference);
+        var first = claim();
+        scheduler.reconcile(reference);
+        assertThat(jobs.findActive()).extracting(IndexingJob::id).containsExactly(first.id());
+        complete(first);
+        head.set(C);
+        scheduler.reconcile(reference);
+        complete(claim());
+        head.set(B);
+        scheduler.reconcile(reference);
+        var restored = claim();
+        assertThat(restored.targetCommitSha()).isEqualTo(B);
+        assertThat(restored.type()).isEqualTo(IndexingJobType.FULL);
+        complete(restored);
     }
 
     private void deliver(String before, String after) {

@@ -74,10 +74,17 @@ public class ServiceCatalogService
 
     @Override
     public ServiceCatalogView register(RegisterServiceCommand command) {
+        return registerValidated(validateRegistration(command));
+    }
+
+    record ValidatedRegistration(CatalogServiceConfiguration configuration) {}
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    ValidatedRegistration validateRegistration(RegisterServiceCommand command) {
         Instant now = clock.instant();
         long projectId = resolveProjectId(
                 command.provider(), command.repositoryUrl(), command.providerProjectId());
-        String groupPath = requiredGroupPath(command.groupId());
+        requiredGroupPath(command.groupId());
         CatalogServiceConfiguration configuration = CatalogServiceConfiguration.register(
                 command.name(),
                 command.provider(),
@@ -89,6 +96,13 @@ public class ServiceCatalogService
                 now);
         rejectDuplicates(configuration, null);
         validateSource(configuration);
+        return new ValidatedRegistration(configuration);
+    }
+
+    ServiceCatalogView registerValidated(ValidatedRegistration validated) {
+        var configuration = validated.configuration();
+        String groupPath = requiredGroupPath(configuration.groupId());
+        rejectDuplicates(configuration, null);
         CatalogServiceConfiguration created = repository.create(configuration);
         return view(created, groupPath, projectionReadiness.status(created.id()));
     }

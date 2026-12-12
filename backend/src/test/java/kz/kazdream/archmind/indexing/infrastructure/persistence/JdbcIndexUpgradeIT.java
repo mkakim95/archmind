@@ -134,7 +134,7 @@ class JdbcIndexUpgradeIT extends IndexDatabase {
         attempt(A, A, "COMPLETED");
         jdbc.sql("UPDATE indexing_job SET job_type = 'FULL' WHERE status = 'COMPLETED'").update();
         attempt(A, C, "ACCEPTED");
-        migrate("38");
+        migrate("42");
         assertThat(jdbc.sql("SELECT count(*) FROM active_code_chunk").query(Integer.class).single()).isEqualTo(4);
         assertThat(claim().targetCommitSha()).isEqualTo(C);
     }
@@ -144,7 +144,7 @@ class JdbcIndexUpgradeIT extends IndexDatabase {
         attempt(A, A, "ACCEPTED");
         jdbc.sql("UPDATE indexing_job SET job_type = 'FULL', trigger_type = 'MANUAL', created_at = now()").update();
         jdbc.sql("UPDATE indexed_commit SET status = 'PENDING', completed_at = NULL").update();
-        migrate("38");
+        migrate("42");
         assertThat(jdbc.sql("SELECT count(*) FROM active_evidence").query(Integer.class).single()).isEqualTo(4);
         assertThat(claim().targetCommitSha()).isEqualTo(A);
     }
@@ -167,7 +167,7 @@ class JdbcIndexUpgradeIT extends IndexDatabase {
                 UPDATE indexing_job SET status = 'CANCELLED', failure_detail = last_error, last_error = 'CANCELLED_BY_OPERATOR'
                 WHERE status = 'FAILED'
                 """).update();
-        migrate("38");
+        migrate("42");
         assertThat(jdbc.sql("SELECT count(*) FROM active_evidence").query(Integer.class).single()).isZero();
         Instant now = Instant.now();
         assertThat(recovery.claimDue(now, now.plusSeconds(30))).isEmpty();
@@ -175,7 +175,7 @@ class JdbcIndexUpgradeIT extends IndexDatabase {
     }
 
     private void assertQuarantined(String head) {
-        migrate("38");
+        migrate("42");
         assertThat(jdbc.sql("SELECT count(*) FROM active_evidence").query(Integer.class).single()).isZero();
         assertThat(jdbc.sql("SELECT count(*) FROM active_code_chunk").query(Integer.class).single()).isZero();
         assertThat(jdbc.sql("""
