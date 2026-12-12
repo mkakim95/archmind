@@ -12,11 +12,13 @@ import org.springframework.stereotype.Component;
 /** Resolve configuration only. This does not imply that any HTTP request was made. */
 @Component
 public final class SpringEnvironmentResolver implements EnvironmentAnalyzer {
+    private static final Set<String> JVM_OPTIONS = Set.of(
+            "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTS", "JAVA_OPTIONS");
     private static final Pattern FILE = Pattern.compile(
             "(?:application|bootstrap)(?:-([a-zA-Z0-9_.-]+))?\\.(?:ya?ml|properties)");
     private final SpringConfigurationFileAnalyzer spring = new SpringConfigurationFileAnalyzer();
 
-    public String version() { return "spring-environment-2/" + spring.version(); }
+    public String version() { return "spring-environment-3/" + spring.version(); }
 
     private int priority(Binding binding, String path) {
         String root = binding.selectors().getOrDefault("applicationRoot", "src/main/resources") + "/";
@@ -36,7 +38,8 @@ public final class SpringEnvironmentResolver implements EnvironmentAnalyzer {
         for (var d : deployment) {
             if (!d.namespace().equals("environment")) continue;
             String key = SpringConfigurationFileAnalyzer.canonicalKey(d.key());
-            if (key.startsWith("spring.config.") || key.startsWith("spring.profiles.") || key.equals("spring.application.json"))
+            if (JVM_OPTIONS.contains(d.key()) || key.startsWith("spring.config.")
+                    || key.startsWith("spring.profiles.") || key.equals("spring.application.json"))
                 return new Result(List.of(), List.of("UNMODELED_OVERRIDE"));
             declarations.add(new AnalysisContribution(SpringConfigurationFileAnalyzer.ENVIRONMENT,
                     key, d.value(), d.origin()));

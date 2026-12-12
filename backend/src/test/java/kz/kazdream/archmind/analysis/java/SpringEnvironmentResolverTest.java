@@ -48,4 +48,14 @@ class SpringEnvironmentResolverTest {
             assertThat(result.diagnostics()).isNotEmpty();
         }
     }
+
+    @Test void jvmOptionsCanOverrideApplicationProperties() {
+        var origin = new AnalysisInput.Origin(binding.deploymentRepo(), "b".repeat(40), "app.yaml", 3, 4, "fixture", "1");
+        for (String name : List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTS")) {
+            var option = new AnalysisContribution("environment", name, "-Dresource.url=https://new", origin);
+            var result = analyzer.resolve(binding, List.of(file("resource.url=https://old")), List.of(option));
+            assertThat(result.edges()).isEmpty();
+            assertThat(result.diagnostics()).containsExactly("UNMODELED_OVERRIDE");
+        }
+    }
 }

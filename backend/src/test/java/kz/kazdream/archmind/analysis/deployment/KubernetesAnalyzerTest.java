@@ -78,4 +78,13 @@ class KubernetesAnalyzerTest {
             assertThat(adapter.read(scoped, List.of(file("app.yaml", bad))).diagnostics()).contains("PORT_NOT_UNIQUE");
         }
     }
+
+    @Test void containerCommandsAndArgumentsCanOverrideConfiguration() throws Exception {
+        for (String key : List.of("args", "command")) {
+            var yaml = workload().replace("name: main", "name: main\n          " + key + ": ['--resource.url=https://new']");
+            var result = new KubernetesAnalyzer().read(binding("kubernetes"), List.of(file("app.yaml", yaml)));
+            assertThat(result.declarations()).isEmpty();
+            assertThat(result.diagnostics()).containsExactly("UNMODELED_OVERRIDE");
+        }
+    }
 }

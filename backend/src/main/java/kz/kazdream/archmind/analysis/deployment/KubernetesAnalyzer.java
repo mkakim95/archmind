@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public final class KubernetesAnalyzer implements DeploymentAnalyzer {
-    static final String VERSION = "1.0.0";
+    static final String VERSION = "1.0.1";
 
     public String capability() { return "kubernetes"; }
     public String version() { return VERSION; }
@@ -55,6 +55,9 @@ public final class KubernetesAnalyzer implements DeploymentAnalyzer {
                 .filter(c -> s.container().equals(c.text("name"))).toList();
         if (containers.size() != 1) return Result.incomplete("CONTAINER_NOT_UNIQUE");
         var container = containers.getFirst();
+        if (container.at("command") != null || container.at("args") != null) {
+            return Result.incomplete("UNMODELED_OVERRIDE");
+        }
         var out = new ArrayList<AnalysisContribution>();
         for (var source : container.list("envFrom")) {
             var map = config(local, source.text("configMapRef", "name"));
