@@ -35,6 +35,8 @@ import kz.kazdream.archmind.source.domain.SourceProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -230,12 +232,86 @@ class JdbcIndexingPublicationIT {
         assertThat(head()).isEqualTo(SHA);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void manualRetryUsesTheRebuiltHeadWhenANewerWebhookSuppressedItsPublication(boolean cancel) {
+        addJob("FULL", "EMBEDDING_PENDING");
+        prepareLegacyBranch();
+        recovery.quarantine(now);
+        lifecycle.accept(new IndexingJobRequest(service, SourceProvider.GITHUB, 1, "main", PREVIOUS, SHA,
+                IndexingJobType.FULL, IndexingTrigger.MANUAL, now, now));
+        var full = lifecycle.claimNext().orElseThrow();
+        assertThat(full.requiresFullRefresh()).isTrue();
+
+        String next = "c".repeat(40);
+        lifecycle.accept(new IndexingJobRequest(service, SourceProvider.GITHUB, 1, "main", SHA, next,
+                IndexingJobType.INCREMENTAL, IndexingTrigger.WEBHOOK, now, now));
+        lifecycle.analysisCompleted(full, FINAL);
+        assertThat(head()).isEqualTo(SHA);
+        assertThat(catalog.findById(service).orElseThrow().lastIndexedCommit()).isNull();
+        var descendant = lifecycle.claimNext().orElseThrow();
+        assertThat(descendant.targetCommitSha()).isEqualTo(next);
+        if (cancel) {
+            lifecycle.requestCancellation(service, descendant.id());
+            lifecycle.cancelled(descendant, FINAL);
+        } else {
+            lifecycle.failed(descendant, FINAL, IndexingFailure.of("SOURCE_FAILURE"));
+        }
+        var client = mock(SourceRepositoryClient.class);
+        when(client.provider()).thenReturn(SourceProvider.GITHUB);
+        when(client.getBranch(full.repository(), "main")).thenReturn(new SourceBranch("main", next));
+        when(client.getCommit(full.repository(), next)).thenReturn(new SourceCommit(next, now, now));
+        var manual = new IncrementalIndexingScheduler(
+                lifecycle, new SourceRepositoryClients(List.of(client)), recovery);
+        assertThat(manual.request(services.findService(service).orElseThrow()).accepted()).isTrue();
+        var retry = lifecycle.claimNext().orElseThrow();
+        assertThat(retry.beforeCommitSha()).isEqualTo(SHA);
+        lifecycle.analysisCompleted(retry, FINAL);
+        assertThat(catalog.findById(service).orElseThrow().lastIndexedCommit()).isEqualTo(next);
+        assertThat(recovery.claimDue(now.plusSeconds(600), now.plusSeconds(630))).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void earlierWebhookThatWroteLastCannotBeCoveredByItsPredecessor(int minutesAfterSuccess) {
+        UUID completed = addJob("FULL", "COMPLETED");
+        jdbc.sql("UPDATE indexing_job SET created_at = now() - interval '2 hours' WHERE id = :id")
+                .param("id", completed).update();
+        jdbc.sql("UPDATE repository_branch SET head_commit_sha = :sha WHERE repository_id IN "
+                + "(SELECT repository_id FROM service_catalog_entry WHERE service_id = :id)")
+                .param("id", service).param("sha", SHA).update();
+        var pending = lifecycle.accept(new IndexingJobRequest(service, SourceProvider.GITHUB, 1, "main",
+                SHA, "c".repeat(40), IndexingJobType.INCREMENTAL, IndexingTrigger.WEBHOOK, now, now)).job();
+        jdbc.sql("""
+                UPDATE indexing_job SET status = 'EMBEDDING_PENDING', created_at = now() - interval '3 hours',
+                    updated_at = now() - interval '1 hour' + :minutes * interval '1 minute'
+                WHERE id = :id
+                """).param("id", pending.id()).param("minutes", minutesAfterSuccess).update();
+        jdbc.sql("UPDATE indexed_commit SET status = 'EMBEDDING_PENDING' WHERE id = :id")
+                .param("id", pending.indexedCommitId()).update();
+        jdbc.sql("UPDATE service_catalog_entry SET last_indexing_status = 'SUCCEEDED' WHERE service_id = :id")
+                .param("id", service).update();
+
+        recovery.quarantine(now);
+
+        assertThat(catalog.findById(service).orElseThrow().lastIndexedCommit()).isNull();
+        assertThat(recovery.claimDue(now, now.plusSeconds(30))).singleElement()
+                .satisfies(source -> assertThat(source.lastIndexedCommit()).isEqualTo(SHA));
+    }
+
     @Test
     void stalePendingJobCannotHideANewerSuccessfulPublication() {
-        addJob("INCREMENTAL", "EMBEDDING_PENDING");
+        UUID pending = addJob("INCREMENTAL", "EMBEDDING_PENDING");
+        jdbc.sql("UPDATE indexing_job SET updated_at = now() - interval '3 hours' WHERE id = :id")
+                .param("id", pending).update();
         UUID full = addJob("FULL", "COMPLETED");
-        jdbc.sql("UPDATE indexing_job SET created_at = now() - interval '2 hours' WHERE id = :id")
-                .param("id", full).update();
+        // A later publication is authoritative even when its webhook was accepted first.
+        jdbc.sql("""
+                UPDATE indexing_job SET created_at = now() - interval '2 days',
+                    finished_at = now() - interval '1 hour' WHERE id = :id
+                """).param("id", full).update();
+        jdbc.sql("UPDATE indexed_commit SET completed_at = now() - interval '1 hour' WHERE service_id = :id")
+                .param("id", service).update();
         jdbc.sql("UPDATE repository_branch SET head_commit_sha = :sha WHERE repository_id IN "
                 + "(SELECT repository_id FROM service_catalog_entry WHERE service_id = :id)")
                 .param("id", service).param("sha", SHA).update();

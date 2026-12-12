@@ -397,7 +397,10 @@ public class SingleIndexingWorker {
                 "Indexing file failed service={} job={} path={} failed={} total={} failure={} detail={}",
                 job.serviceId(), job.id(), path, current.failedFiles(), current.totalFiles(),
                 sanitizedSummary(failure), detail(failure));
-        if (properties.fileFailureTolerance().exceeded(current.failedFiles(), current.totalFiles())) {
+        // A failed replacement can leave the old facts active. A quarantined snapshot cannot
+        // be published until every file in it has been successfully refreshed or removed.
+        if (job.requiresFullRefresh()
+                || properties.fileFailureTolerance().exceeded(current.failedFiles(), current.totalFiles())) {
             throw new IndexingFileFailureLimitException(
                     "indexing gave up after " + current.failedFiles() + " of " + current.totalFiles()
                             + " files failed, most recently " + path,

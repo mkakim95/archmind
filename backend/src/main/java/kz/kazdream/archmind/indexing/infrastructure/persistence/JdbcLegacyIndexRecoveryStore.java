@@ -17,8 +17,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Repository
 public class JdbcLegacyIndexRecoveryStore implements LegacyIndexRecoveryStore {
 
-    // A newer successful run covers every older marker on its branch. This also lets a queued
-    // descendant proceed when its acceptance made the full rebuild stale for catalog display.
+    // A successful analysis after quarantine releases queued descendants, even when a newer
+    // webhook suppressed its publication. Acceptance order alone cannot establish write order.
     static final String UNRECOVERED = """
             WITH unrecovered AS (
                 SELECT DISTINCT ON (ic.branch_id) ic.branch_id, j.id
@@ -30,7 +30,7 @@ public class JdbcLegacyIndexRecoveryStore implements LegacyIndexRecoveryStore {
                       JOIN indexed_commit completed ON completed.id = done.indexed_commit_id
                       WHERE completed.branch_id = ic.branch_id
                         AND done.status = 'COMPLETED' AND completed.status = 'SUCCEEDED'
-                        AND (done.created_at, done.id) > (j.created_at, j.id)
+                        AND done.finished_at > j.updated_at
                   )
                 ORDER BY ic.branch_id, j.created_at DESC, j.id DESC
             )
@@ -46,21 +46,30 @@ public class JdbcLegacyIndexRecoveryStore implements LegacyIndexRecoveryStore {
     @Transactional
     public void quarantine(Instant now) {
         jdbc.sql("""
-                WITH failed AS (
-                    UPDATE indexing_job SET status = 'FAILED', last_error = :legacy,
+                WITH legacy AS (
+                    SELECT id, updated_at AS pending_at FROM indexing_job
+                    WHERE status = 'EMBEDDING_PENDING'
+                    FOR UPDATE
+                ), failed AS (
+                    UPDATE indexing_job j SET status = 'FAILED', last_error = :legacy,
                            failure_detail = NULL, claim_at = NULL, heartbeat_at = NULL,
                            available_at = :at, finished_at = :at, updated_at = :at
-                    WHERE status = 'EMBEDDING_PENDING'
-                    RETURNING indexed_commit_id, created_at, id
+                    FROM legacy WHERE j.id = legacy.id
+                    RETURNING j.indexed_commit_id, legacy.pending_at
                 ), uncertain AS (
                     SELECT DISTINCT ic.id, ic.branch_id
                     FROM failed f JOIN indexed_commit ic ON ic.id = f.indexed_commit_id
                     WHERE NOT EXISTS (
                         SELECT 1 FROM indexing_job done
                         JOIN indexed_commit completed ON completed.id = done.indexed_commit_id
+                        JOIN service_catalog_entry c ON c.indexed_branch_id = completed.branch_id
+                        JOIN repository_branch b ON b.id = c.indexed_branch_id
                         WHERE completed.branch_id = ic.branch_id
                           AND done.status = 'COMPLETED' AND completed.status = 'SUCCEEDED'
-                          AND (done.created_at, done.id) > (f.created_at, f.id)
+                          AND c.last_indexing_status = 'SUCCEEDED'
+                          AND c.last_indexed_commit = completed.commit_sha
+                          AND b.head_commit_sha = completed.commit_sha
+                          AND done.finished_at > f.pending_at AND completed.completed_at > f.pending_at
                     )
                 ), retired AS (
                     UPDATE indexed_commit SET status = 'FAILED', last_error = :legacy,
@@ -77,14 +86,15 @@ public class JdbcLegacyIndexRecoveryStore implements LegacyIndexRecoveryStore {
 
     @Override
     public Optional<String> unpublishedPredecessor(UUID serviceId) {
-        return jdbc.sql(UNRECOVERED + """
+        // The branch can advance without a catalog publication when a descendant is queued.
+        // Its head is still the predecessor to fence a manual request after that descendant fails.
+        return jdbc.sql("""
                 SELECT b.head_commit_sha
-                FROM unrecovered u
-                JOIN service_catalog_entry c ON c.indexed_branch_id = u.branch_id
-                JOIN repository_branch b ON b.id = u.branch_id
+                FROM service_catalog_entry c
+                JOIN repository_branch b ON b.id = c.indexed_branch_id
                 WHERE c.service_id = :id AND c.last_indexed_commit IS NULL
-                  AND b.head_commit_sha IS NOT NULL
-                """).param("id", serviceId).param("legacy", LEGACY_REINDEX_REQUIRED)
+                  AND b.status = 'ACTIVE' AND b.head_commit_sha IS NOT NULL
+                """).param("id", serviceId)
                 .query(String.class).optional();
     }
 

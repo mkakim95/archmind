@@ -622,6 +622,26 @@ class SingleIndexingWorkerTest {
     }
 
     @Test
+    void forcedRefreshCannotPublishOldFactsWhenOneFileFailsWithinNormalTolerance() {
+        IndexingJob job = job(IndexingJobType.FULL, UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), null, AFTER, "LEGACY_REINDEX_REQUIRED");
+        stubFullIndexOf(job, Map.of("src/Same.java", "class Same {}"));
+        when(files.findCurrent(job.repositoryId(), "src/Same.java"))
+                .thenReturn(Optional.of(new IndexingFileStore.CurrentFile(
+                        UUID.randomUUID(), AnalyzerPipeline.sha256("class Same {}"),
+                        "pipeline@1;technology=unsupported")));
+        when(analyzers.analyze(any(), any())).thenThrow(new IllegalStateException("unparseable file"));
+        worker = worker(DataSize.ofMegabytes(16), IndexingProperties.Exclusions.none(),
+                new IndexingProperties.FileFailureTolerance(5, 0.1));
+
+        assertThat(worker.runOne()).isTrue();
+
+        verify(lifecycle).failed(eq(job), argThat(progress -> progress.failedFiles() == 1),
+                argThat(failure -> failure.summary().equals("INDEXING_FILE_FAILURE_LIMIT")));
+        verify(lifecycle, never()).analysisCompleted(any(), any());
+    }
+
+    @Test
     void isolatesAPermanentSingleFileFailureAndStillFinishesTheRepository() {
         IndexingJob job = job(IndexingJobType.FULL);
         when(lifecycle.claimNext()).thenReturn(Optional.of(job));
