@@ -2,9 +2,7 @@ package kz.kazdream.archmind.analysis.java;
 
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
-import com.github.javaparser.ast.CompilationUnit;
 import java.util.Locale;
-import java.util.Optional;
 import kz.kazdream.archmind.indexing.application.port.out.FileAnalyzer;
 import kz.kazdream.archmind.indexing.domain.analysis.FileAnalysisResult;
 import kz.kazdream.archmind.indexing.domain.analysis.IndexingFileInput;
@@ -43,8 +41,10 @@ public final class JavaRestFileAnalyzer implements FileAnalyzer {
 
     @Override
     public FileAnalysisResult analyze(IndexingFileInput file) {
-        Optional<CompilationUnit> parsed = parser.parse(file.content()).getResult();
-        return parsed.map(unit -> extractors.extract(file, unit))
-                .orElseGet(FileAnalysisResult::empty);
+        var parsed = parser.parse(file.content());
+        if (!parsed.isSuccessful()) {
+            throw new IllegalArgumentException("Cannot parse Java source for REST analysis");
+        }
+        return extractors.extract(file, parsed.getResult().orElseThrow());
     }
 }

@@ -178,6 +178,12 @@ public class JdbcIndexingFileStore implements IndexingFileStore {
                 .query(UUID.class)
                 .single();
 
+        // Source replacement soft-retires chunks for the old branch. Returning to the
+        // same SHA revives its file identity, so clear those rows before reusing chunk keys.
+        if (!indexedFileId.equals(requestedFileId) && (current == null || !current.id().equals(indexedFileId))) {
+            writer.retireKnowledgeForReplacement(indexedFileId, indexedAt);
+        }
+
         Map<NodeReference, UUID> nodes = new HashMap<>();
         writeNodes(job, file, indexedFileId, analysis, nodes, indexedAt);
         writeRelations(job, file, indexedFileId, analysis, nodes, indexedAt);

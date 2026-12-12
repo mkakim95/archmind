@@ -48,16 +48,8 @@ final class ConfigurationPropertiesCapabilityExtractor
                         ResolvedValue prefix = configurationPrefix(
                                 configuration,
                                 input.stringConstants().fields());
-                        if (prefix.resolved()) {
-                            String qualified =
-                                    qualifiedTypeName(unit, declaration);
-                            input.configurationPrefixes().put(
-                                    declaration.getNameAsString(),
-                                    canonicalProperty(prefix.value()));
-                            input.configurationPrefixes().put(
-                                    qualified,
-                                    canonicalProperty(prefix.value()));
-                        }
+                        input.declare(declaration, JavaEventDataFileAnalyzer.PREFIX,
+                                prefix.resolved() ? canonicalProperty(prefix.value()) : null);
                     });
         }
     }

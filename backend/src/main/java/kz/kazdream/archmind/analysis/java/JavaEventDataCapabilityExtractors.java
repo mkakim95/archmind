@@ -1,16 +1,15 @@
 package kz.kazdream.archmind.analysis.java;
 
-import static kz.kazdream.archmind.analysis.java.JavaEventDataResolvedValues.collectConfiguredFields;
-import static kz.kazdream.archmind.analysis.java.JavaEventDataResolvedValues.collectQualifiers;
-
 import com.github.javaparser.ast.CompilationUnit;
 import java.util.List;
 import java.util.Map;
 import kz.kazdream.archmind.analysis.java.JavaEventDataResolvedValues.ResolvedValue;
+import kz.kazdream.archmind.indexing.domain.analysis.AnalysisContribution;
 import kz.kazdream.archmind.indexing.domain.analysis.FileAnalysisResult;
 import kz.kazdream.archmind.indexing.domain.analysis.IndexingFileInput;
 import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext;
-import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext.DatabaseTableMapping;
+import static kz.kazdream.archmind.analysis.java.JavaEventDataResolvedValues.collectConfiguredFields;
+import static kz.kazdream.archmind.analysis.java.JavaEventDataResolvedValues.collectQualifiers;
 
 /** Ordered capability extractors used by the stable Java event/data file analyzer. */
 final class JavaEventDataCapabilityExtractors {
@@ -43,13 +42,13 @@ final class JavaEventDataCapabilityExtractors {
 
     void contributeContext(
             CompilationUnit unit,
-            Map<String, String> prefixes,
-            Map<String, DatabaseTableMapping> entities) {
+            IndexingFileInput file,
+            List<AnalysisContribution> declarations) {
         JavaEventDataContextInput input = new JavaEventDataContextInput(
                 unit,
                 JavaStringConstantScopes.create(unit),
-                prefixes,
-                entities);
+                file,
+                declarations);
         extractors.forEach(extractor -> extractor.contributeContext(input));
     }
 }

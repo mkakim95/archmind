@@ -79,7 +79,8 @@ final class ConfigurationSecurity {
             String result = sanitized.toString();
             return value.startsWith("jdbc:") ? "jdbc:" + result : result;
         } catch (URISyntaxException ignored) {
-            return value;
+            // A malformed URL cannot be safely stripped of embedded credentials.
+            return candidate.replace("://%5BREDACTED%5D@", "://").contains("@") ? null : value;
         }
     }
 }

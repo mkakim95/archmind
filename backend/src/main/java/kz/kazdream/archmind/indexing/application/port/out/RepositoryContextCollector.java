@@ -19,6 +19,11 @@ public interface RepositoryContextCollector {
      */
     boolean accepts(String path);
 
+    /** Opt in only when declarations or the pinned companion pass fully cover cross-file dependencies. */
+    default boolean supportsIncremental() {
+        return false;
+    }
+
     /** Whether a change at this path can affect facts owned by other files. */
     default boolean acceptsCompanion(String path) {
         return false;
@@ -42,9 +47,19 @@ public interface RepositoryContextCollector {
     /** Returns everything collected. Called once, after the last file. */
     RepositoryAnalysisContext build();
 
+    /** Resolve declarations after combining surviving and changed sources. Must be deterministic. */
+    default RepositoryAnalysisContext resolve(RepositoryAnalysisContext declarations) {
+        return declarations;
+    }
+
     /** Collector for analyzers that derive no repository-wide facts. */
     static RepositoryContextCollector none() {
         return new RepositoryContextCollector() {
+
+            @Override
+            public boolean supportsIncremental() {
+                return true;
+            }
 
             @Override
             public boolean accepts(String path) {

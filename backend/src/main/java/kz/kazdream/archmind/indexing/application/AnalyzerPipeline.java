@@ -1,5 +1,6 @@
 package kz.kazdream.archmind.indexing.application;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -7,6 +8,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import kz.kazdream.archmind.indexing.application.port.out.FileAnalyzer;
 import kz.kazdream.archmind.indexing.application.port.out.RepositoryContextCollector;
+import kz.kazdream.archmind.indexing.domain.analysis.AnalysisInput;
 import kz.kazdream.archmind.indexing.domain.analysis.ContentDigest;
 import kz.kazdream.archmind.indexing.domain.analysis.FileAnalysisResult;
 import kz.kazdream.archmind.indexing.domain.analysis.IndexingFileInput;
@@ -38,7 +40,30 @@ public class AnalyzerPipeline {
     }
 
     public String parserVersion(IndexingFileInput file, RepositoryAnalysisContext context) {
-        return parserVersion(selected(file, context));
+        var selected = selected(file, context);
+        var inputs = AnalysisInput.sorted(selected.stream()
+                .flatMap(analyzer -> analyzer.inputs(file, context).stream()).toList());
+        if (inputs.isEmpty()) {
+            return parserVersion(selected);
+        }
+        StringBuilder signature = versions(selected);
+        inputs.forEach(input -> AnalysisInput.append(signature, input.signature()));
+        return compactVersion(signature.toString(), selected.stream().noneMatch(FileAnalyzer::contributesArchitectureFacts));
+    }
+
+    /** Changing the collector contract or installing a capability invalidates stored declaration coverage. */
+    public String contextSignature() {
+        return sha256(versions(analyzers).toString());
+    }
+
+    private static StringBuilder versions(List<FileAnalyzer> selected) {
+        StringBuilder signature = new StringBuilder("analysis-inputs-v1");
+        selected.forEach(analyzer -> AnalysisInput.append(signature, analyzer.name(), analyzer.version()));
+        return signature;
+    }
+
+    public RepositoryAnalysisContext mergeContext(RepositoryAnalysisContext surviving, RepositoryAnalysisContext changes) {
+        return contextCollector().resolve(surviving.merge(changes));
     }
 
     private String parserVersion(List<FileAnalyzer> selected) {
@@ -82,9 +107,16 @@ public class AnalyzerPipeline {
     public FileAnalysisResult analyze(
             IndexingFileInput file,
             RepositoryAnalysisContext context) {
-        return FileAnalysisResult.merge(selected(file, context).stream()
+        var selected = selected(file, context);
+        var result = FileAnalysisResult.merge(selected.stream()
                 .map(analyzer -> analyzer.analyze(file, context))
                 .toList());
+        var inputs = new ArrayList<>(result.inputs());
+        selected.stream().filter(analyzer -> !(analyzer instanceof FileAnalyzer.EvidenceBased))
+                .forEach(analyzer -> inputs.addAll(analyzer.inputs(file, context)));
+        var contributions = new ArrayList<>(result.contributions());
+        contributions.addAll(context.contributions(file.path()));
+        return new FileAnalysisResult(result.nodes(), result.relations(), result.chunks(), inputs, contributions);
     }
 
     /**
@@ -122,6 +154,11 @@ public class AnalyzerPipeline {
      */
     private record CompositeContextCollector(List<RepositoryContextCollector> collectors)
             implements RepositoryContextCollector {
+
+        @Override
+        public boolean supportsIncremental() {
+            return collectors.stream().allMatch(RepositoryContextCollector::supportsIncremental);
+        }
 
         @Override
         public boolean accepts(String path) {
@@ -162,6 +199,15 @@ public class AnalyzerPipeline {
             RepositoryAnalysisContext context = RepositoryAnalysisContext.empty();
             for (RepositoryContextCollector collector : collectors) {
                 context = context.merge(collector.build());
+            }
+            return resolve(context);
+        }
+
+        @Override
+        public RepositoryAnalysisContext resolve(RepositoryAnalysisContext declarations) {
+            var context = declarations;
+            for (RepositoryContextCollector collector : collectors) {
+                context = collector.resolve(context);
             }
             return context;
         }

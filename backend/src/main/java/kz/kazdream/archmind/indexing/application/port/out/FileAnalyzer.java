@@ -1,5 +1,7 @@
 package kz.kazdream.archmind.indexing.application.port.out;
 
+import java.util.List;
+import kz.kazdream.archmind.indexing.domain.analysis.AnalysisInput;
 import kz.kazdream.archmind.indexing.domain.analysis.FileAnalysisResult;
 import kz.kazdream.archmind.indexing.domain.analysis.IndexingFileInput;
 import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext;
@@ -24,6 +26,19 @@ public interface FileAnalyzer {
     /** A declaration may use evidence from other files in the prepared repository context. */
     default boolean supports(IndexingFileInput file, RepositoryAnalysisContext context) {
         return supports(file);
+    }
+
+    /** Include attempted lookups even when a key is missing or ambiguous. */
+    default List<AnalysisInput> inputs(IndexingFileInput file, RepositoryAnalysisContext context) {
+        return List.of();
+    }
+
+    /** For capabilities whose actual lookups depend on parsing expressions. */
+    interface EvidenceBased extends FileAnalyzer {
+        @Override
+        default List<AnalysisInput> inputs(IndexingFileInput file, RepositoryAnalysisContext context) {
+            return analyze(file, context).inputs();
+        }
     }
 
     FileAnalysisResult analyze(IndexingFileInput file);

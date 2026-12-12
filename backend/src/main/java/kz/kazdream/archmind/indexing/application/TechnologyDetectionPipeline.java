@@ -58,6 +58,12 @@ public final class TechnologyDetectionPipeline {
                 .toList();
     }
 
+    public String contextSignature() {
+        return AnalyzerPipeline.sha256(detectors.stream()
+                .map(detector -> detector.name() + "@" + detector.version())
+                .collect(java.util.stream.Collectors.joining(",")));
+    }
+
     public FileTechnologyDetection detect(IndexingFileInput file) {
         Objects.requireNonNull(file, "file");
         List<DetectorBinding> selected = selected(file);

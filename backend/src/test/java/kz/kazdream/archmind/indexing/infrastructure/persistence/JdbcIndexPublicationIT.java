@@ -38,7 +38,8 @@ class JdbcIndexPublicationIT extends IndexDatabase {
             catalog, null, null, null, null, null, new kz.kazdream.archmind.linking.infrastructure.persistence.JdbcProjectionReadinessQueryAdapter(jdbc), null, requests, Clock.systemUTC());
     final JdbcIndexingFileStore files = spy(fileStore());
     final IndexingJobLifecycle lifecycle = new IndexingJobLifecycle(jobs, services, requests,
-            new IndexPublication(stage, files, new JdbcIndexingTechnologySummaryStore(jdbc, mapper),
+            new IndexPublication(stage, files, new JdbcIndexingAnalysisContextStore(jdbc),
+                    new JdbcIndexingTechnologySummaryStore(jdbc, mapper),
                     mapper, settings, Clock.systemUTC()), settings);
 
     private JdbcIndexingFileStore fileStore() {

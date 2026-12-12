@@ -63,17 +63,11 @@ final class JpaCapabilityExtractor implements JavaEventDataCapabilityExtractor {
         }
         for (ClassOrInterfaceDeclaration declaration
                 : unit.findAll(ClassOrInterfaceDeclaration.class)) {
-            explicitEntityTable(
-                    unit,
-                    declaration,
-                    input.stringConstants().fields()).ifPresent(mapping -> {
-                        input.entityTables().put(
-                                declaration.getNameAsString(),
-                                mapping);
-                        input.entityTables().put(
-                                qualifiedTypeName(unit, declaration),
-                                mapping);
-                    });
+            if (annotation(declaration, "Entity").isPresent()) {
+                var mapping = explicitEntityTable(unit, declaration, input.stringConstants().fields());
+                input.declare(declaration, JavaEventDataFileAnalyzer.ENTITY,
+                        mapping.map(JavaEventDataFileAnalyzer.JSON::writeValueAsString).orElse(null));
+            }
         }
     }
 
@@ -126,7 +120,8 @@ final class JpaCapabilityExtractor implements JavaEventDataCapabilityExtractor {
                     ast.line(declaration, true),
                     ast.line(declaration, false),
                     mapping.isPresent() ? 1.0 : 0.6,
-                    "jpa-entity:" + qualified);
+                    "jpa-entity:" + qualified)
+                    .withInputs(mapping.isEmpty() ? List.of() : DatabaseTableFacts.primaryIdentity(context).inputs());
             facts.addNode(new AnalyzedNode(
                     NodeType.CODE_SYMBOL,
                     RestAnalysisSupport.boundedKey("jpa-entity:", qualified),
@@ -357,7 +352,10 @@ final class JpaCapabilityExtractor implements JavaEventDataCapabilityExtractor {
                                 ast.line(declaration, true),
                                 ast.line(declaration, false),
                                 mapping == null ? 0.6 : 0.95,
-                                "jpa-repository:" + qualified);
+                                "jpa-repository:" + qualified)
+                                .withInputs(entityType == null ? List.of()
+                                        : List.of(context.input(JavaEventDataFileAnalyzer.ENTITY, entityType)))
+                                .withInputs(mapping == null ? List.of() : DatabaseTableFacts.primaryIdentity(context).inputs());
                         String symbolKey = RestAnalysisSupport.boundedKey(
                                 "jpa-repository:",
                                 qualified);

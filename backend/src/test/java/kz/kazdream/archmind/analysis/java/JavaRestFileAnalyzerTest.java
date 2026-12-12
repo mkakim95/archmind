@@ -38,7 +38,7 @@ class JavaRestFileAnalyzerTest {
 
         FileAnalysisResult result = analyzer.analyze(file);
         assertThat(AnalyzerPipeline.sha256(result.toString()))
-                .isEqualTo("4489dba5d0f71f4dfb25a1012b150020c849cf4a9a824bd165f42e5a839b70ae");
+                .isEqualTo("b92535cedf3a98ba37d743f7f38c45ed993bbc75eb52d1b93bb7e79b94cc2a26");
         assertThat(result.nodes().stream()
                 .filter(node -> node.type() == NodeType.CODE_SYMBOL)
                 .map(JavaRestFileAnalyzerTest::capability)

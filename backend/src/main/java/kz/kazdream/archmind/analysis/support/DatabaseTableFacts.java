@@ -9,8 +9,10 @@ import java.util.Objects;
 import java.util.UUID;
 import kz.kazdream.archmind.capability.database.DatabaseFamily;
 import kz.kazdream.archmind.capability.database.DatabaseNamespace;
+import kz.kazdream.archmind.indexing.domain.analysis.AnalysisInput;
 import kz.kazdream.archmind.indexing.domain.analysis.AnalyzedEvidence;
 import kz.kazdream.archmind.indexing.domain.analysis.AnalyzedNode;
+import kz.kazdream.archmind.indexing.domain.analysis.ContentDigest;
 import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext;
 import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext.DatabaseTableMapping;
 import kz.kazdream.archmind.knowledge.domain.NodeType;
@@ -24,33 +26,65 @@ public final class DatabaseTableFacts {
 
     private static final String UNRESOLVED = "UNRESOLVED";
 
+    private static final String FAMILY = "jdbc-family";
+    private static final String PROPERTY = "spring-property";
+    private static final String DATASOURCE = "spring.datasource.url";
+
     private DatabaseTableFacts() {}
+
+    /** Family scans also depend on additions, including the first URL for an otherwise missing family. */
+    public static void collectBindings(Map<String, String> properties, Map<AnalysisInput.Key, AnalysisInput> bindings) {
+        bindings.keySet().removeIf(key -> key.namespace().equals(FAMILY));
+        for (var family : DatabaseFamily.values()) {
+            var urls = properties.entrySet().stream()
+                    .filter(entry -> family.type().equals(DatabaseNamespace.family(entry.getValue())))
+                    .sorted(Map.Entry.comparingByKey()).toList();
+            if (urls.isEmpty()) {
+                continue;
+            }
+            StringBuilder digest = new StringBuilder();
+            var origins = new ArrayList<AnalysisInput.Origin>();
+            for (var url : urls) {
+                var input = bindings.get(new AnalysisInput.Key(PROPERTY, url.getKey()));
+                AnalysisInput.append(digest, input.signature());
+                origins.addAll(input.origins());
+            }
+            var state = urls.stream().map(Map.Entry::getValue).distinct().count() == 1
+                    ? AnalysisInput.State.RESOLVED : AnalysisInput.State.AMBIGUOUS;
+            var input = new AnalysisInput(FAMILY, family.type(), state, ContentDigest.sha256(digest.toString()), origins);
+            bindings.put(input.id(), input);
+        }
+    }
 
     /** Database a repository talks to, as far as its configuration reveals it. */
     public static DatabaseIdentity primaryIdentity(RepositoryAnalysisContext context) {
-        String datasource = context.configurationProperties().get("spring.datasource.url");
+        String datasource = context.configurationProperties().get(DATASOURCE);
+        var primary = context.input(PROPERTY, DATASOURCE);
         return DatabaseFamily.ofJdbcUrl(datasource)
                 .map(family -> new DatabaseIdentity(
                         family.type(),
                         DatabaseNamespace.databaseName(datasource),
-                        DatabaseNamespace.fromJdbcUrl(datasource).orElse(null)))
-                .orElseGet(() -> new DatabaseIdentity(UNRESOLVED, null, null));
+                        DatabaseNamespace.fromJdbcUrl(datasource).orElse(null),
+                        List.of(primary, context.input(FAMILY, family.type()))))
+                .orElseGet(() -> new DatabaseIdentity(UNRESOLVED, null, null, List.of(primary)));
     }
 
     public static DatabaseIdentity configuredIdentity(
             RepositoryAnalysisContext context,
             String type,
             String keyFragment) {
-        return context.configurationProperties().entrySet().stream()
+        var family = context.input(FAMILY, type);
+        var candidates = context.configurationProperties().entrySet().stream()
                 .filter(entry -> entry.getKey().contains(keyFragment) && entry.getKey().endsWith(".url"))
                 .map(Map.Entry::getValue)
                 .filter(value -> value.startsWith("jdbc:" + keyFragment + ":"))
-                .map(value -> new DatabaseIdentity(
-                        type,
-                        DatabaseNamespace.databaseName(value),
-                        DatabaseNamespace.fromJdbcUrl(value).orElse(null)))
-                .findFirst()
-                .orElseGet(() -> new DatabaseIdentity(type, null, null));
+                .distinct().toList();
+        if (candidates.size() != 1) {
+            return new DatabaseIdentity(type, null, null, List.of(family));
+        }
+        var value = candidates.getFirst();
+        return new DatabaseIdentity(type, DatabaseNamespace.databaseName(value),
+                DatabaseNamespace.fromJdbcUrl(value).orElse(null), List.of(family));
     }
 
     /** Splits a written identifier such as {@code schema.table} against a database. */
@@ -189,5 +223,5 @@ public final class DatabaseTableFacts {
         return namespaces.size() == 1 ? namespaces.getFirst() : null;
     }
 
-    public record DatabaseIdentity(String type, String name, String namespaceKey) {}
+    public record DatabaseIdentity(String type, String name, String namespaceKey, List<AnalysisInput> inputs) {}
 }

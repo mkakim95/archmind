@@ -56,6 +56,7 @@ final class JavaSqlObservations {
             RepositoryAnalysisContext context,
             AnalyzedEvidence queryEvidence,
             JavaAnalysisCollector facts) {
+        queryEvidence = queryEvidence.withInputs(sql.inputs()).withInputs(database.inputs());
         Optional<SqlStatement> statement = sql.resolved() ? parseSql(sql.value()) : Optional.empty();
         facts.addNode(new AnalyzedNode(
                 NodeType.CODE_SYMBOL,

@@ -46,7 +46,7 @@ class JavaEventDataFileAnalyzerTest {
 
         FileAnalysisResult result = analyzer.analyze(database, context);
         assertThat(AnalyzerPipeline.sha256(result.toString()))
-                .isEqualTo("16327db00b8230b0b5e525e2d32777fb372c59b1c83c563de55af45ebd073b94");
+                .isEqualTo("8ac623f18cc1b20558554907dc30e0cd1688f7156253de9bc283a09ee002f8ab");
 
         assertThat(result.nodes().stream()
                 .filter(node -> node.type() == NodeType.CODE_SYMBOL)
@@ -82,9 +82,9 @@ class JavaEventDataFileAnalyzerTest {
         FileAnalysisResult publisher = java.analyze(files.get(1), context);
         FileAnalysisResult consumer = java.analyze(files.get(2), context);
         assertThat(AnalyzerPipeline.sha256(publisher.toString()))
-                .isEqualTo("14bfd9bcd935e8e672559351507434dc2ad17535294a972958eb7eaf0a575a28");
+                .isEqualTo("f0ef0129ca9f64d23a6fe99e9fbb20f1ea1e7f1a561061f43459920a993c9b54");
         assertThat(AnalyzerPipeline.sha256(consumer.toString()))
-                .isEqualTo("68f70912d32fcd8753b1ababa142bd6b883556ce450c772eb924eebc1f67ea58");
+                .isEqualTo("4b3917a38875e229a44c9c84187b0669547cf64c92827f69a88191d172c3ae48");
 
         assertThat(publisher.relations())
                 .filteredOn(relation -> relation.type() == RelationType.PRODUCES_EVENT)

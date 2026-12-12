@@ -80,7 +80,8 @@ public final class OpenApiFileAnalyzer implements FileAnalyzer {
         try {
             loaded = yaml.load(file.content());
         } catch (RuntimeException malformedDocument) {
-            return FileAnalysisResult.empty();
+            // Parser diagnostics can include raw configuration excerpts.
+            throw new IllegalArgumentException("Cannot parse API declaration");
         }
         if (!(loaded instanceof Map<?, ?> document)
                 || !(document.containsKey("openapi") || document.containsKey("swagger"))

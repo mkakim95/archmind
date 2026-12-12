@@ -15,7 +15,33 @@ public record RepositoryAnalysisContext(
         Map<String, String> configurationProperties,
         Map<String, String> configurationPropertyPrefixes,
         Map<String, DatabaseTableMapping> entityTables,
-        Map<SnapshotFile, List<AnalyzedNode>> snapshotNodesByFile) {
+        Map<SnapshotFile, List<AnalyzedNode>> snapshotNodesByFile,
+        Map<String, List<AnalysisContribution>> contributionsByPath,
+        Map<AnalysisInput.Key, AnalysisInput> bindings) {
+
+    public RepositoryAnalysisContext(
+            Map<String, String> configurationProperties,
+            Map<String, String> configurationPropertyPrefixes,
+            Map<String, DatabaseTableMapping> entityTables,
+            Map<SnapshotFile, List<AnalyzedNode>> snapshotNodesByFile) {
+        this(configurationProperties, configurationPropertyPrefixes, entityTables, snapshotNodesByFile,
+                Map.of(), Map.of());
+    }
+
+    public static RepositoryAnalysisContext declarations(List<AnalysisContribution> contributions) {
+        var byPath = new LinkedHashMap<String, List<AnalysisContribution>>();
+        contributions.forEach(value -> byPath.computeIfAbsent(value.origin().path(), k -> new ArrayList<>()).add(value));
+        return new RepositoryAnalysisContext(Map.of(), Map.of(), Map.of(), Map.of(), byPath, Map.of());
+    }
+
+    public AnalysisInput input(String namespace, String key) {
+        var found = bindings.get(new AnalysisInput.Key(namespace, key));
+        return found == null ? AnalysisInput.missing(namespace, key) : found;
+    }
+
+    public List<AnalysisContribution> contributions(String path) {
+        return contributionsByPath.getOrDefault(path, List.of());
+    }
 
     private static final RepositoryAnalysisContext EMPTY =
             new RepositoryAnalysisContext(Map.of(), Map.of(), Map.of());
@@ -34,6 +60,10 @@ public record RepositoryAnalysisContext(
         var nodes = new LinkedHashMap<SnapshotFile, List<AnalyzedNode>>();
         snapshotNodesByFile.forEach((path, values) -> nodes.put(path, List.copyOf(values)));
         snapshotNodesByFile = Collections.unmodifiableMap(nodes);
+        var byPath = new LinkedHashMap<String, List<AnalysisContribution>>();
+        contributionsByPath.forEach((path, values) -> byPath.put(path, List.copyOf(values)));
+        contributionsByPath = Collections.unmodifiableMap(byPath);
+        bindings = immutableOrdered(bindings);
     }
 
     public static RepositoryAnalysisContext empty() {
@@ -53,19 +83,25 @@ public record RepositoryAnalysisContext(
             combined.addAll(right);
             return combined;
         }));
+        var declarations = new LinkedHashMap<>(contributionsByPath);
+        other.contributionsByPath.forEach((path, values) -> declarations.merge(path, values, (left, right) -> {
+            var combined = new ArrayList<>(left);
+            combined.addAll(right);
+            return combined;
+        }));
         return new RepositoryAnalysisContext(
                 merged(configurationProperties, other.configurationProperties),
                 merged(configurationPropertyPrefixes, other.configurationPropertyPrefixes),
-                merged(entityTables, other.entityTables), nodes);
+                merged(entityTables, other.entityTables), nodes, declarations, merged(bindings, other.bindings));
     }
 
-    private static <T> Map<String, T> merged(Map<String, T> left, Map<String, T> right) {
-        Map<String, T> result = new LinkedHashMap<>(left);
+    private static <K, T> Map<K, T> merged(Map<K, T> left, Map<K, T> right) {
+        Map<K, T> result = new LinkedHashMap<>(left);
         result.putAll(right);
         return result;
     }
 
-    private static <T> Map<String, T> immutableOrdered(Map<String, T> values) {
+    private static <K, T> Map<K, T> immutableOrdered(Map<K, T> values) {
         return Collections.unmodifiableMap(new LinkedHashMap<>(values));
     }
 

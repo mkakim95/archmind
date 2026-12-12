@@ -2,6 +2,7 @@ package kz.kazdream.archmind.indexing.application;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import kz.kazdream.archmind.indexing.application.port.out.FileAnalyzer;
 import kz.kazdream.archmind.indexing.domain.analysis.FileAnalysisResult;
 import kz.kazdream.archmind.indexing.domain.analysis.IndexingFileInput;
@@ -15,6 +16,10 @@ import org.springframework.stereotype.Component;
 public final class SourceTextFileAnalyzer implements FileAnalyzer {
 
     static final String VERSION = "2.0.0";
+    private static final Pattern CREDENTIAL = Pattern.compile(
+            "(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|://[^/\\s:@]+:[^/\\s@]+@"
+            + "|(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|authorization|credential)"
+            + "[\"']?\\s*[:=]\\s*[^\\s,}]+");
     private static final int LINES_PER_CHUNK = 120;
     private static final int OVERLAP_LINES = 20;
 
@@ -40,7 +45,7 @@ public final class SourceTextFileAnalyzer implements FileAnalyzer {
 
     @Override
     public FileAnalysisResult analyze(IndexingFileInput file) {
-        if (file.content().isBlank() || configurationLike(file.path())) {
+        if (file.content().isBlank() || configurationLike(file.path()) || CREDENTIAL.matcher(file.content()).find()) {
             return FileAnalysisResult.empty();
         }
         String[] lines = file.content().split("\\R", -1);
@@ -73,7 +78,11 @@ public final class SourceTextFileAnalyzer implements FileAnalyzer {
         return normalized.endsWith(".yml")
                 || normalized.endsWith(".yaml")
                 || normalized.endsWith(".properties")
+                || normalized.endsWith(".toml")
+                || normalized.endsWith(".ini")
+                || normalized.endsWith(".conf")
                 || normalized.endsWith(".env")
+                || normalized.startsWith(".env.")
                 || normalized.contains("/.env.");
     }
 }

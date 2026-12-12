@@ -106,6 +106,10 @@ class SingleIndexingWorkerTest {
         });
         when(analysisContexts.loadAnalysisContext(any(), any())).thenReturn(RepositoryAnalysisContext.empty());
         when(analyzers.contextCollector()).thenReturn(RepositoryContextCollector.none());
+        when(analyzers.contextSignature()).thenReturn("analysis");
+        when(technologies.contextSignature()).thenReturn("detectors");
+        when(analyzers.mergeContext(any(), any())).thenAnswer(call ->
+                call.<RepositoryAnalysisContext>getArgument(0).merge(call.getArgument(1)));
         worker = worker(DataSize.ofMegabytes(16));
     }
 
@@ -176,7 +180,7 @@ class SingleIndexingWorkerTest {
                 .thenReturn(Optional.of(new IndexingFileStore.CurrentFile(
                         UUID.randomUUID(),
                         AnalyzerPipeline.sha256("class Same {}"),
-                        "pipeline@1;technology=unsupported")));
+                        "pipeline@1;technology=unsupported;context=" + AnalyzerPipeline.sha256("analysis:detectors"))));
 
         assertThat(worker.runOne()).isTrue();
 
@@ -317,14 +321,14 @@ class SingleIndexingWorkerTest {
                 .thenReturn(Optional.of(new IndexingFileStore.CurrentFile(
                         UUID.randomUUID(),
                         AnalyzerPipeline.sha256("class App {}"),
-                        "pipeline@1;technology=unsupported")));
+                        "pipeline@1;technology=unsupported;context=" + AnalyzerPipeline.sha256("analysis:detectors"))));
 
         worker.runOne();
 
         verify(analyzers).analyze(any(), eq(persistedContext));
         verify(stage).tryReplace(eq(job.id()), eq(job.claimToken()), eq("src/App.java"),
                 argThat(json -> mapper.readValue(json, StagedReplacement.class).parserVersion()
-                        .equals("pipeline@2;technology=unsupported")));
+                        .equals("pipeline@2;technology=unsupported;context=" + AnalyzerPipeline.sha256("analysis:detectors"))));
     }
 
     @Test
@@ -335,7 +339,7 @@ class SingleIndexingWorkerTest {
         when(files.findCurrent(job.repositoryId(), "src/Same.java"))
                 .thenReturn(Optional.of(new IndexingFileStore.CurrentFile(
                         UUID.randomUUID(), AnalyzerPipeline.sha256("class Same {}"),
-                        "pipeline@1;technology=unsupported")));
+                        "pipeline@1;technology=unsupported;context=" + AnalyzerPipeline.sha256("analysis:detectors"))));
         when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
 
@@ -359,7 +363,7 @@ class SingleIndexingWorkerTest {
                 .thenReturn(Optional.of(new IndexingFileStore.CurrentFile(
                         UUID.randomUUID(),
                         AnalyzerPipeline.sha256("class Same {}"),
-                        "pipeline@1;technology=unsupported")));
+                        "pipeline@1;technology=unsupported;context=" + AnalyzerPipeline.sha256("analysis:detectors"))));
         when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
 
@@ -625,7 +629,7 @@ class SingleIndexingWorkerTest {
         when(files.findCurrent(job.repositoryId(), "src/Same.java"))
                 .thenReturn(Optional.of(new IndexingFileStore.CurrentFile(
                         UUID.randomUUID(), AnalyzerPipeline.sha256("class Same {}"),
-                        "pipeline@1;technology=unsupported")));
+                        "pipeline@1;technology=unsupported;context=" + AnalyzerPipeline.sha256("analysis:detectors"))));
         when(analyzers.analyze(any(), any())).thenThrow(new IllegalStateException("unparseable file"));
         worker = worker(DataSize.ofMegabytes(16), IndexingProperties.Exclusions.none(),
                 new IndexingProperties.FileFailureTolerance(5, 0.1));

@@ -1,6 +1,7 @@
 package kz.kazdream.archmind.indexing.application;
 
 import java.time.Clock;
+import kz.kazdream.archmind.indexing.application.port.out.IndexingAnalysisContextStore;
 import kz.kazdream.archmind.indexing.application.port.out.IndexStage;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingFileStore;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingTechnologySummaryStore;
@@ -15,16 +16,19 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class IndexPublication {
     private final IndexStage stage;
+    private final IndexingAnalysisContextStore contexts;
     private final IndexingFileStore files;
     private final IndexingTechnologySummaryStore summaries;
     private final ObjectMapper mapper;
     private final IndexingProperties properties;
     private final Clock clock;
 
-    public IndexPublication(IndexStage stage, IndexingFileStore files, IndexingTechnologySummaryStore summaries,
+    public IndexPublication(IndexStage stage, IndexingFileStore files, IndexingAnalysisContextStore contexts,
+                            IndexingTechnologySummaryStore summaries,
                             ObjectMapper mapper, IndexingProperties properties, Clock clock) {
         this.stage = stage;
         this.files = files;
+        this.contexts = contexts;
         this.summaries = summaries;
         this.mapper = mapper;
         this.properties = properties;
@@ -36,6 +40,7 @@ public class IndexPublication {
         stage.lockForPublication(job);
         replay(job, IndexStage.Action.DELETE);
         replay(job, IndexStage.Action.REPLACE);
+        contexts.linkOrigins(job.repositoryId(), clock.instant());
         files.removeUnsupportedFacts(job.serviceId());
         summaries.recordTechnologySummary(job, clock.instant());
     }
@@ -55,7 +60,8 @@ public class IndexPublication {
                     if (!row.path().equals(change.file().path())) {
                         throw new IllegalStateException("staged path mismatch");
                     }
-                    files.replay(job, change, properties.embeddingModelIdentifier(), clock.instant());
+                    var saved = files.replay(job, change, properties.embeddingModelIdentifier(), clock.instant());
+                    contexts.replace(saved.indexedFileId(), job.repositoryId(), change.analysis(), change.contextSignature());
                 }
                 cursor = row.path();
             }

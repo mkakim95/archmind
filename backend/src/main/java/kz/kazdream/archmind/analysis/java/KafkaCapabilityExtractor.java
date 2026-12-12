@@ -126,12 +126,18 @@ final class KafkaCapabilityExtractor
             }
             boolean allResolved =
                     topics.stream().allMatch(ResolvedValue::resolved);
-            AnalyzedEvidence symbolEvidence = evidence(
+            AnalyzedEvidence listenerEvidence = evidence(
                     file,
                     start,
                     end,
                     allResolved ? 1.0 : 0.55,
-                    "kafka-listener:" + symbolKey);
+                    "kafka-listener:" + symbolKey)
+                    .withInputs(group.inputs());
+            var cluster = List.of(context.input(SpringConfigurationFileAnalyzer.PROPERTY,
+                    KafkaClusterNamespace.BOOTSTRAP_SERVERS_PROPERTY));
+            var symbolEvidence = listenerEvidence
+                    .withInputs(topics.stream().flatMap(topic -> topic.inputs().stream()).toList())
+                    .withInputs(cluster);
             facts.addNode(new AnalyzedNode(
                     NodeType.CODE_SYMBOL,
                     symbolKey,
@@ -160,7 +166,7 @@ final class KafkaCapabilityExtractor
                         "KAFKA_LISTENER",
                         file.serviceId().toString(),
                         clusterNamespace,
-                        symbolEvidence,
+                        listenerEvidence.withInputs(topic.inputs()).withInputs(cluster),
                         facts);
             }
         }
@@ -209,7 +215,10 @@ final class KafkaCapabilityExtractor
                     ast.line(call, true),
                     ast.line(call, false),
                     topic.resolved() ? 1.0 : 0.55,
-                    "kafka-producer:" + symbolKey);
+                    "kafka-producer:" + symbolKey)
+                    .withInputs(topic.inputs())
+                    .withInputs(List.of(context.input(SpringConfigurationFileAnalyzer.PROPERTY,
+                            KafkaClusterNamespace.BOOTSTRAP_SERVERS_PROPERTY)));
             facts.addNode(new AnalyzedNode(
                     NodeType.CODE_SYMBOL,
                     symbolKey,

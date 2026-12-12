@@ -19,12 +19,14 @@ import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.expr.StringLiteralExpr;
 import com.github.javaparser.ast.expr.TextBlockLiteralExpr;
 import com.github.javaparser.ast.nodeTypes.NodeWithAnnotations;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import kz.kazdream.archmind.indexing.domain.analysis.AnalysisInput;
 import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext;
 
 /** Constant and configuration value resolution for Java event/data capabilities. */
@@ -124,14 +126,15 @@ final class JavaEventDataResolvedValues {
         if (expression instanceof BinaryExpr binary && binary.getOperator() == BinaryExpr.Operator.PLUS) {
             ResolvedValue left = resolve(binary.getLeft(), constants, configuredFields, variableTypes, context);
             ResolvedValue right = resolve(binary.getRight(), constants, configuredFields, variableTypes, context);
-            return left.resolved() && right.resolved()
+            return (left.resolved() && right.resolved()
                     ? ResolvedValue.resolved(left.value() + right.value())
-                    : ResolvedValue.unresolved(expression.toString());
+                    : ResolvedValue.unresolved(expression.toString())).with(left.inputs()).with(right.inputs());
         }
         if (expression instanceof MethodCallExpr call) {
-            String property = configurationPropertyPath(call, variableTypes, context);
+            var inputs = new ArrayList<AnalysisInput>();
+            String property = configurationPropertyPath(call, variableTypes, context, inputs);
             if (property != null) {
-                return configuredProperty(property, context);
+                return configuredProperty(property, context).with(inputs);
             }
             if (call.getNameAsString().equals("formatted") && call.getScope().isPresent()) {
                 ResolvedValue format = resolve(
@@ -139,15 +142,18 @@ final class JavaEventDataResolvedValues {
                 List<ResolvedValue> arguments = call.getArguments().stream()
                         .map(argument -> resolve(argument, constants, configuredFields, variableTypes, context))
                         .toList();
+                inputs.addAll(format.inputs());
+                arguments.forEach(argument -> inputs.addAll(argument.inputs()));
                 if (format.resolved() && arguments.stream().allMatch(ResolvedValue::resolved)) {
                     try {
                         return ResolvedValue.resolved(format.value().formatted(
-                                arguments.stream().map(ResolvedValue::value).toArray()));
+                                arguments.stream().map(ResolvedValue::value).toArray())).with(inputs);
                     } catch (RuntimeException ignored) {
-                        return ResolvedValue.unresolved(expression.toString());
+                        return ResolvedValue.unresolved(expression.toString()).with(inputs);
                     }
                 }
             }
+            return ResolvedValue.unresolved(expression.toString()).with(inputs);
         }
         return ResolvedValue.unresolved(expression.toString());
     }
@@ -162,24 +168,29 @@ final class JavaEventDataResolvedValues {
     static ResolvedValue resolveConfiguredString(
             String raw,
             RepositoryAnalysisContext context) {
+        var inputs = new ArrayList<AnalysisInput>();
         Matcher matcher = PLACEHOLDER.matcher(raw);
+        boolean unresolved = false;
         StringBuilder result = new StringBuilder();
         while (matcher.find()) {
             String key = canonicalProperty(matcher.group(1));
+            var input = context.input(SpringConfigurationFileAnalyzer.PROPERTY, key);
+            inputs.add(input);
             String replacement = context.configurationProperties().get(key);
-            if (replacement == null) {
+            if (replacement == null && input.state() == AnalysisInput.State.MISSING) {
                 replacement = matcher.group(2);
             }
             String safeReplacement = replacement == null
                     ? null
                     : ConfigurationSecurity.safeValue(key, replacement);
             if (safeReplacement == null) {
-                return ResolvedValue.unresolved(raw);
+                unresolved = true;
+                continue;
             }
             matcher.appendReplacement(result, Matcher.quoteReplacement(safeReplacement));
         }
         matcher.appendTail(result);
-        return ResolvedValue.resolved(result.toString());
+        return (unresolved ? ResolvedValue.unresolved(raw) : ResolvedValue.resolved(result.toString())).with(inputs);
     }
 
     static ResolvedValue configuredProperty(
@@ -187,13 +198,15 @@ final class JavaEventDataResolvedValues {
             RepositoryAnalysisContext context) {
         String canonical = canonicalProperty(key);
         String value = context.configurationProperties().get(canonical);
-        return value == null ? ResolvedValue.unresolved("${" + canonical + "}") : ResolvedValue.resolved(value);
+        return (value == null ? ResolvedValue.unresolved("${" + canonical + "}") : ResolvedValue.resolved(value))
+                .with(List.of(context.input(SpringConfigurationFileAnalyzer.PROPERTY, canonical)));
     }
 
     static String configurationPropertyPath(
             MethodCallExpr call,
             Map<String, String> variableTypes,
-            RepositoryAnalysisContext context) {
+            RepositoryAnalysisContext context,
+            List<AnalysisInput> inputs) {
         if (call.getArguments().isNonEmpty() || call.getScope().isEmpty()) {
             return null;
         }
@@ -202,9 +215,12 @@ final class JavaEventDataResolvedValues {
         if (scope instanceof NameExpr || scope instanceof FieldAccessExpr) {
             String type = simpleName(variableTypes.get(
                     JavaAstExtractionContext.scopeVariable(scope)));
+            if (!type.isBlank()) {
+                inputs.add(context.input(JavaEventDataFileAnalyzer.PREFIX, type));
+            }
             prefix = context.configurationPropertyPrefixes().get(type);
         } else if (scope instanceof MethodCallExpr parent) {
-            prefix = configurationPropertyPath(parent, variableTypes, context);
+            prefix = configurationPropertyPath(parent, variableTypes, context, inputs);
         } else {
             prefix = null;
         }
@@ -259,17 +275,23 @@ final class JavaEventDataResolvedValues {
                 : stripped;
     }
 
-    record ResolvedValue(String value, boolean resolved) {
+    record ResolvedValue(String value, boolean resolved, List<AnalysisInput> inputs) {
+        ResolvedValue with(List<AnalysisInput> additional) {
+            var combined = new ArrayList<>(inputs);
+            combined.addAll(additional);
+            return new ResolvedValue(value, resolved, List.copyOf(combined));
+        }
+
         static ResolvedValue resolved(String value) {
-            return new ResolvedValue(value, true);
+            return new ResolvedValue(value, true, List.of());
         }
 
         static ResolvedValue unresolved(String expression) {
-            return new ResolvedValue(expression, false);
+            return new ResolvedValue(expression, false, List.of());
         }
 
         ResolvedValue asUnresolved() {
-            return unresolved(value);
+            return unresolved(value).with(inputs);
         }
     }
 }

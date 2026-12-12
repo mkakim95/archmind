@@ -54,6 +54,7 @@ public class SingleIndexingWorker {
     private final IndexingProperties properties;
     private final IndexingFileFilter fileFilter;
     private final Clock clock;
+    private final String contextSignature;
     private final AtomicBoolean executing = new AtomicBoolean();
 
     @Autowired
@@ -109,6 +110,7 @@ public class SingleIndexingWorker {
         this.technologies = technologies;
         this.properties = properties;
         this.fileFilter = IndexingFileFilter.from(properties.exclusions());
+        this.contextSignature = AnalyzerPipeline.sha256(analyzers.contextSignature() + ":" + technologies.contextSignature());
         this.clock = clock;
     }
 
@@ -142,10 +144,13 @@ public class SingleIndexingWorker {
                 "Indexing job started service={} job={} branch={} commit={} type={} attempt={}",
                 job.serviceId(), job.id(), job.branch(), job.targetCommitSha(), job.type(), job.attemptCount());
         try {
-            if (job.type() == IndexingJobType.INCREMENTAL) {
+            boolean reconstruct = job.requiresFullRefresh()
+                    || !analyzers.contextCollector().supportsIncremental()
+                    || analysisContexts.requiresReconstruction(job.repositoryId(), contextSignature);
+            if (!reconstruct && job.type() == IndexingJobType.INCREMENTAL) {
                 processIncremental(job, progress);
             } else {
-                processFull(job, progress);
+                processFull(job, progress, reconstruct);
             }
             if (progress.current().failedFiles() > 0) {
                 throw new IndexingFileFailureLimitException("incomplete analysis of changed files", null);
@@ -218,14 +223,17 @@ public class SingleIndexingWorker {
                 }
             });
         }
-        RepositoryAnalysisContext context = analysisContexts
-                .loadAnalysisContext(job.repositoryId(), affectedPaths)
-                .merge(collector.build());
+        RepositoryAnalysisContext context = analyzers.mergeContext(
+                analysisContexts.loadAnalysisContext(job.repositoryId(), affectedPaths), collector.build());
         context.snapshotNodesByFile().keySet().forEach(file -> supportingPaths.add(file.path()));
         List<String> toRefresh = companions == null ? List.of()
                 : companions.paths().stream().filter(supportingPaths::contains).toList();
-        if (!toRefresh.isEmpty()) {
-            progress.advance(current -> current.additionalFiles(toRefresh.size()));
+        List<String> dependents = analysisContexts.dependents(job.repositoryId(), affectedPaths, context)
+                .stream().filter(fileFilter::accepts).filter(path -> !supportingPaths.contains(path) || toRefresh.isEmpty())
+                .sorted().toList();
+        int additional = toRefresh.size() + dependents.size();
+        if (additional != 0) {
+            progress.advance(current -> current.additionalFiles(additional));
         }
 
         for (var changedFile : changeSet.files()) {
@@ -241,7 +249,7 @@ public class SingleIndexingWorker {
                             ? change.oldPath()
                             : null;
                     boolean changed = processContent(
-                            job, input(job, change.newPath(), changedFile.content()), pathToRemove, context);
+                            job, input(job, change.newPath(), changedFile.content()), pathToRemove, context, false);
                     progress.advance(changed ? IndexingProgress::processed : IndexingProgress::skipped);
                 }
             } catch (RuntimeException failure) {
@@ -249,7 +257,15 @@ public class SingleIndexingWorker {
             }
         }
         if (companions != null) {
-            analyzeSnapshotFiles(job, progress, companions, toRefresh, context);
+            analyzeSnapshotFiles(job, progress, companions, toRefresh, context, false);
+        }
+        if (!dependents.isEmpty()) {
+            var target = new SnapshotFileReader(snapshots.load(job.repository(), job.targetCommitSha()),
+                    0, fileFilter::accepts);
+            if (!new HashSet<>(target.paths()).containsAll(dependents)) {
+                throw new IllegalStateException("dependent paths missing from target snapshot");
+            }
+            analyzeSnapshotFiles(job, progress, target, dependents, context, true);
         }
     }
 
@@ -261,7 +277,7 @@ public class SingleIndexingWorker {
      * latency is not serialized with analysis. Excluded paths are dropped from the listing before
      * either pass, so they cost no provider read at all.
      */
-    private void processFull(IndexingJob job, IndexingProgressTracker progress) {
+    private void processFull(IndexingJob job, IndexingProgressTracker progress, boolean reconstruct) {
         SnapshotFileReader snapshot = new SnapshotFileReader(
                 snapshots.load(job.repository(), job.targetCommitSha()),
                 properties.snapshotContentCache().toBytes(),
@@ -298,7 +314,7 @@ public class SingleIndexingWorker {
                 });
         RepositoryAnalysisContext context = collector.build();
 
-        analyzeSnapshotFiles(job, progress, snapshot, paths, context);
+        analyzeSnapshotFiles(job, progress, snapshot, paths, context, reconstruct);
         for (String path : obsolete) {
             try {
                 stageDelete(job, path);
@@ -311,14 +327,14 @@ public class SingleIndexingWorker {
 
     private void analyzeSnapshotFiles(IndexingJob job, IndexingProgressTracker progress,
                                       SnapshotFileReader snapshot, List<String> paths,
-                                      RepositoryAnalysisContext context) {
+                                      RepositoryAnalysisContext context, boolean reconstruct) {
         snapshot.readFiles(paths, properties.snapshotPrefetchWindow(), (path, content) -> {
             try {
                 if (!fileFilter.acceptsSize(content)) {
                     dropExcluded(job, progress, path, path);
                     return;
                 }
-                boolean changed = processContent(job, input(job, path, content), null, context);
+                boolean changed = processContent(job, input(job, path, content), null, context, reconstruct);
                 progress.advance(changed ? IndexingProgress::processed : IndexingProgress::skipped);
             } catch (RuntimeException failure) {
                 isolateFileFailure(job, progress, path, failure);
@@ -388,7 +404,7 @@ public class SingleIndexingWorker {
             IndexingJob job,
             IndexingFileInput input,
             String pathToRemove,
-            RepositoryAnalysisContext context) {
+            RepositoryAnalysisContext context, boolean reconstruct) {
         String parserVersion = combinedParserVersion(input, context);
         var current = files.findCurrent(job.repositoryId(), input.path()).orElse(null);
         // A rename source may itself be another rename's destination. Always stage destinations
@@ -396,13 +412,13 @@ public class SingleIndexingWorker {
         if (pathToRemove != null && !pathToRemove.equals(input.path())) {
             stageDelete(job, pathToRemove);
         } else if (current != null
-                && !job.requiresFullRefresh()
+                && !reconstruct
                 && current.contentHash().equals(input.contentHash())
                 && parserVersion.equals(current.parserVersion())) {
             return false;
         }
         var payload = StagedReplacement.of(input, parserVersion, analyzers.analyze(input, context),
-                technologies.detect(input));
+                technologies.detect(input), contextSignature);
         if (!stage.tryReplace(job.id(), job.claimToken(), input.path(), mapper.writeValueAsString(payload))) {
             throw new IndexingCancelledException("claim no longer accepts staged changes");
         }
@@ -412,7 +428,7 @@ public class SingleIndexingWorker {
     private String combinedParserVersion(IndexingFileInput input, RepositoryAnalysisContext context) {
         String analysisVersion = analyzers.parserVersion(input, context);
         String technologyVersion = technologies.detectorVersion(input);
-        String combined = analysisVersion + ";technology=" + technologyVersion;
+        String combined = analysisVersion + ";technology=" + technologyVersion + ";context=" + contextSignature;
         var snapshotNodes = context.snapshotNodesByFile().get(SnapshotFile.of(input));
         if (snapshotNodes != null) {
             // All files supporting a joint claim must move to the same commit, including files

@@ -36,7 +36,7 @@ import org.springframework.stereotype.Component;
  * a service reads and the same table a migration declares are one node.
  */
 @Component
-public final class SqlSchemaFileAnalyzer implements FileAnalyzer {
+public final class SqlSchemaFileAnalyzer implements FileAnalyzer.EvidenceBased {
 
     static final String ANALYZER_NAME = "sql-schema";
     static final String VERSION = "1.2.0";
@@ -136,7 +136,8 @@ public final class SqlSchemaFileAnalyzer implements FileAnalyzer {
                 .substring(matcher.end(), matcher.end() + body.length());
         int declarationLine = SqlScript.lineOf(statement.text(), matcher.start(), statement.startLine());
         AnalyzedEvidence evidence = evidence(
-                file, declarationLine, statement.endLine(), 1.0, "create-table:" + identifier);
+                file, declarationLine, statement.endLine(), 1.0, "create-table:" + identifier)
+                .withInputs(database.inputs());
         List<ColumnDefinition> columnDefinitions = new ArrayList<>();
         List<String> primaryKey = new ArrayList<>();
         List<ForeignKey> foreignKeys = new ArrayList<>();
@@ -196,7 +197,8 @@ public final class SqlSchemaFileAnalyzer implements FileAnalyzer {
             }
             int line = SqlScript.lineOf(statement.text(), matcher.start(), statement.startLine());
             AnalyzedEvidence evidence = evidence(
-                    file, line, statement.endLine(), 1.0, "alter-table-foreign-key:" + identifier + "->" + target);
+                    file, line, statement.endLine(), 1.0, "alter-table-foreign-key:" + identifier + "->" + target)
+                    .withInputs(database.inputs());
             DatabaseTableMapping mapping = DatabaseTableFacts.mapping(database, identifier);
             facts.addTable(
                     DatabaseTableFacts.tableNode(

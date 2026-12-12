@@ -89,6 +89,11 @@ public final class AsyncApiFileAnalyzer implements FileAnalyzer {
         private String commitSha;
 
         @Override
+        public boolean supportsIncremental() {
+            return true;
+        }
+
+        @Override
         public boolean accepts(String path) {
             return documentPath(path);
         }
