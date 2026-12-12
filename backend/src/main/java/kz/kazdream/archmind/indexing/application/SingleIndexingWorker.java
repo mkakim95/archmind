@@ -30,6 +30,8 @@ import kz.kazdream.archmind.source.domain.SourceChangeType;
 import kz.kazdream.archmind.source.domain.SourceDeliveryContext;
 import kz.kazdream.archmind.source.domain.SourceFileChange;
 import kz.kazdream.archmind.source.domain.SourceRepositorySnapshot;
+import kz.kazdream.archmind.operations.infrastructure.OperationsMetrics;
+import kz.kazdream.archmind.operations.infrastructure.OperationsMetrics.Result;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -139,6 +141,8 @@ public class SingleIndexingWorker {
             try {
                 execute(claimed.get());
             } catch (IndexingLeaseLostException lost) {
+                var job = claimed.get();
+                OperationsMetrics.GLOBAL.indexFinished(Result.LEASE_LOST, job.claimAt(), job.createdAt(), clock.instant());
                 LOGGER.info("Discarded obsolete indexing attempt job={}", claimed.get().id());
             }
             return true;

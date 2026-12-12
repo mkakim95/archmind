@@ -3,6 +3,8 @@ package kz.kazdream.archmind.indexing.infrastructure.persistence;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import kz.kazdream.archmind.indexing.application.IndexPublication;
 import java.time.Duration;
@@ -95,6 +97,34 @@ class JdbcIndexPublicationIT extends IndexDatabase {
         assertThat(jdbc.sql("SELECT count(*) FROM index_stage").query(Integer.class).single()).isZero();
         verify(requests).requestAffectedBy(service, "RELATED_SERVICE_FACTS_CHANGED");
         assertThat(claim().targetCommitSha()).isEqualTo("c".repeat(40));
+    }
+
+    @Test
+    void onlyCommittedRefreshIsTimedAndReclaimStartsANewAttempt() {
+        var request = new IndexingJobRequest(service, SourceProvider.GITHUB, 1, "main", A, A,
+                IndexingJobType.FULL, IndexingTrigger.MANUAL, Instant.EPOCH, Instant.EPOCH);
+        tx.execute(s -> jobs.accept(request, Instant.now().minusSeconds(600)));
+        var firstClaim = Instant.now().minusSeconds(300);
+        tx.execute(s -> jobs.claimNext(firstClaim, firstClaim.minusSeconds(120)).orElseThrow());
+        var recovered = claim();
+        var registry = new SimpleMeterRegistry();
+        Metrics.addRegistry(registry);
+        try {
+            tx.executeWithoutResult(s -> {
+                lifecycle.analysisCompleted(recovered, IndexingProgress.started(0));
+                s.setRollbackOnly();
+            });
+            assertThat(registry.find("archmind.index.publication").timers()).allMatch(timer -> timer.count() == 0);
+            tx.executeWithoutResult(s -> lifecycle.analysisCompleted(recovered, IndexingProgress.started(0)));
+            var publication = registry.get("archmind.index.publication").timer();
+            var attempt = registry.get("archmind.index.attempt").tag("result", "completed").timer();
+            assertThat(publication.count()).isOne();
+            assertThat(attempt.count()).isOne();
+            assertThat(publication.totalTime(java.util.concurrent.TimeUnit.SECONDS)).isBetween(600.0, 720.0);
+            assertThat(attempt.totalTime(java.util.concurrent.TimeUnit.SECONDS)).isLessThan(120.0);
+        } finally {
+            Metrics.removeRegistry(registry);
+        }
     }
 
     @Test

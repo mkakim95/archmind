@@ -10,6 +10,8 @@ import kz.kazdream.archmind.llm.application.port.out.EmbeddingModelException;
 import kz.kazdream.archmind.llm.application.port.out.EmbeddingModelPort;
 import kz.kazdream.archmind.llm.application.port.out.EmbeddingWorkStore;
 import kz.kazdream.archmind.llm.application.port.out.EmbeddingWorkStore.EmbeddingWork;
+import kz.kazdream.archmind.operations.infrastructure.OperationsMetrics;
+import kz.kazdream.archmind.operations.infrastructure.OperationsMetrics.Result;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,7 +77,9 @@ public class EmbeddingBatchWorker {
         try {
             List<float[]> vectors = model.embed(work.stream().map(EmbeddingWork::content).toList());
             for (int index = 0; index < work.size(); index++) {
-                workStore.markReady(work.get(index).embeddingId(), claimToken, vectors.get(index), now);
+                if (workStore.markReady(work.get(index).embeddingId(), claimToken, vectors.get(index), now)) {
+                    OperationsMetrics.GLOBAL.vector(Result.COMPLETED);
+                }
             }
         } catch (EmbeddingModelException exception) {
             handleProviderFailure(work, claimToken, now, exception.retryable());
@@ -89,11 +93,15 @@ public class EmbeddingBatchWorker {
             List<EmbeddingWork> work, UUID claimToken, Instant now, boolean retryable) {
         for (EmbeddingWork item : work) {
             if (retryable && item.attemptCount() < properties.maxAttempts()) {
-                workStore.releaseForRetry(
-                        item.embeddingId(), claimToken, now.plus(properties.retryDelay()), "EMBEDDING_PROVIDER_TRANSIENT");
+                if (workStore.releaseForRetry(
+                        item.embeddingId(), claimToken, now.plus(properties.retryDelay()), "EMBEDDING_PROVIDER_TRANSIENT")) {
+                    OperationsMetrics.GLOBAL.vector(Result.RETRYABLE);
+                }
             } else {
                 String failure = retryable ? "EMBEDDING_RETRY_EXHAUSTED" : "EMBEDDING_PROVIDER_PERMANENT";
-                workStore.markFailed(item.embeddingId(), claimToken, failure, now);
+                if (workStore.markFailed(item.embeddingId(), claimToken, failure, now)) {
+                    OperationsMetrics.GLOBAL.vector(Result.FAILED);
+                }
             }
         }
         LOGGER.warn("Embedding batch failed retryable={} items={}", retryable, work.size());

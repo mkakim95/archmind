@@ -1,6 +1,7 @@
 package kz.kazdream.archmind.linking.application;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -20,6 +21,8 @@ import kz.kazdream.archmind.linking.domain.ArchitectureReconciliationJob;
 import kz.kazdream.archmind.linking.domain.InteractionCandidate;
 import kz.kazdream.archmind.linking.domain.LinkingContext;
 import kz.kazdream.archmind.linking.domain.ResolvedInteraction;
+import kz.kazdream.archmind.operations.infrastructure.OperationsMetrics;
+import kz.kazdream.archmind.operations.infrastructure.OperationsMetrics.Result;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -70,14 +73,15 @@ public final class SingleArchitectureReconciliationWorker {
             if (claimed.isEmpty()) {
                 return false;
             }
-            execute(claimed.get());
+            Result result = execute(claimed.get());
+            OperationsMetrics.GLOBAL.projectionAttempt(result, Duration.between(now, clock.instant()));
             return true;
         } finally {
             executing.set(false);
         }
     }
 
-    private void execute(ArchitectureReconciliationJob job) {
+    private Result execute(ArchitectureReconciliationJob job) {
         LOGGER.info(
                 "Architecture reconciliation started service={} job={} commit={} generation={} attempt={}",
                 job.serviceId(), job.id(), job.indexedCommitId(), job.generation(), job.attemptCount());
@@ -94,7 +98,7 @@ public final class SingleArchitectureReconciliationWorker {
                     resolve(access.context(), access.hydrator());
             if (!heartbeat.ownsLease()) {
                 warnLostOwnership(job, "publish");
-                return;
+                return Result.LEASE_LOST;
             }
             boolean published = projections.replace(
                     job.serviceId(),
@@ -113,22 +117,23 @@ public final class SingleArchitectureReconciliationWorker {
                         "Projection frontier advanced while resolver was running",
                         completedAt)) {
                     warnLostOwnership(job, "mark superseded");
-                    return;
+                    return Result.LEASE_LOST;
                 }
                 LOGGER.info(
                         "Architecture reconciliation superseded service={} job={} generation={}",
                         job.serviceId(), job.id(), job.generation());
-                return;
+                return Result.SUPERSEDED;
             }
             if (!jobs.markCompleted(job.id(), job.attemptCount(), completedAt)) {
                 warnLostOwnership(job, "mark completed");
-                return;
+                return Result.LEASE_LOST;
             }
             LOGGER.info(
                     "Architecture reconciliation completed service={} job={} generation={} interactions={}",
                     job.serviceId(), job.id(), job.generation(), interactions.size());
+            return Result.COMPLETED;
         } catch (RuntimeException failure) {
-            handleFailure(job, failure);
+            return handleFailure(job, failure);
         }
     }
 
@@ -192,18 +197,19 @@ public final class SingleArchitectureReconciliationWorker {
         }
     }
 
-    private void handleFailure(ArchitectureReconciliationJob job, RuntimeException failure) {
+    private Result handleFailure(ArchitectureReconciliationJob job, RuntimeException failure) {
         String detail = failure.getClass().getSimpleName() + ": "
                 + (failure.getMessage() == null ? "unspecified failure" : failure.getMessage());
         Instant now = clock.instant();
         if (job.attemptCount() >= properties.maxAttempts()) {
             if (!jobs.markFailed(job.id(), job.attemptCount(), detail, now)) {
                 warnLostOwnership(job, "mark failed");
-                return;
+                return Result.LEASE_LOST;
             }
             LOGGER.error(
                     "Architecture reconciliation failed service={} job={} generation={} attempts={}",
                     job.serviceId(), job.id(), job.generation(), job.attemptCount(), failure);
+            return Result.FAILED;
         } else {
             if (!jobs.markRetryable(
                     job.id(),
@@ -212,11 +218,12 @@ public final class SingleArchitectureReconciliationWorker {
                     now.plus(properties.retryDelay()),
                     now)) {
                 warnLostOwnership(job, "mark retryable");
-                return;
+                return Result.LEASE_LOST;
             }
             LOGGER.warn(
                     "Architecture reconciliation will retry service={} job={} generation={} attempt={}",
                     job.serviceId(), job.id(), job.generation(), job.attemptCount(), failure);
+            return Result.RETRYABLE;
         }
     }
 

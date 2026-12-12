@@ -1,12 +1,16 @@
 package kz.kazdream.archmind.source.infrastructure;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import kz.kazdream.archmind.operations.infrastructure.OperationsMetrics;
+import kz.kazdream.archmind.operations.infrastructure.OperationsMetrics.Result;
 import kz.kazdream.archmind.source.application.port.out.SourceClientException;
 import kz.kazdream.archmind.source.application.port.out.SourceFailureType;
+import kz.kazdream.archmind.source.domain.SourceProvider;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
@@ -15,6 +19,7 @@ import tools.jackson.databind.JsonNode;
 public final class SourceProviderHttpExchange {
 
     private final String providerName;
+    private final SourceProvider provider;
     private final ProviderErrorClassifier providerErrorClassifier;
     private final Function<RestClientResponseException, Duration> retryAfter;
 
@@ -27,6 +32,9 @@ public final class SourceProviderHttpExchange {
             ProviderErrorClassifier providerErrorClassifier,
             Function<RestClientResponseException, Duration> retryAfter) {
         this.providerName = Objects.requireNonNull(providerName, "providerName");
+        this.provider = Arrays.stream(SourceProvider.values())
+                .filter(candidate -> candidate.displayName().equalsIgnoreCase(providerName))
+                .findFirst().orElse(null);
         this.providerErrorClassifier =
                 Objects.requireNonNull(providerErrorClassifier, "providerErrorClassifier");
         this.retryAfter = Objects.requireNonNull(retryAfter, "retryAfter");
@@ -97,12 +105,24 @@ public final class SourceProviderHttpExchange {
             SourceFailureType notFoundType,
             String operation,
             String transientFailureMessage) {
+        long started = System.nanoTime();
+        Result result = Result.FAILED;
         try {
-            return call.get();
+            T response = call.get();
+            result = Result.COMPLETED;
+            return response;
         } catch (RestClientResponseException exception) {
-            throw classify(exception, notFoundType, operation);
+            var failure = classify(exception, notFoundType, operation);
+            if (failure.failureType() == SourceFailureType.RATE_LIMITED) {
+                result = Result.THROTTLED;
+            }
+            throw failure;
         } catch (ResourceAccessException exception) {
             throw transientFailure(transientFailureMessage, exception);
+        } finally {
+            if (provider != null) {
+                OperationsMetrics.GLOBAL.request(provider, result, Duration.ofNanos(System.nanoTime() - started));
+            }
         }
     }
 

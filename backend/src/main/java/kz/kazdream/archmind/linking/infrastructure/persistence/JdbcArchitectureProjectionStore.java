@@ -1,6 +1,9 @@
 package kz.kazdream.archmind.linking.infrastructure.persistence;
 
 import java.sql.Statement;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -14,6 +17,7 @@ import kz.kazdream.archmind.linking.application.port.out.ArchitectureProjectionS
 import kz.kazdream.archmind.linking.domain.CanonicalResource;
 import kz.kazdream.archmind.linking.domain.InteractionSupport;
 import kz.kazdream.archmind.linking.domain.ResolvedInteraction;
+import kz.kazdream.archmind.operations.infrastructure.OperationsMetrics;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -105,6 +109,10 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
                 analysisContractVersion,
                 resolverSetVersion,
                 contentHash);
+        // A peer change can enqueue another generation for a publication that was already ready.
+        if (frontier.awaitingSince() != null) {
+            OperationsMetrics.GLOBAL.projectionReady(Duration.between(frontier.awaitingSince().toInstant(), Instant.now()));
+        }
         return true;
     }
 
@@ -116,6 +124,8 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
             String resolverSetVersion) {
         return jdbc.sql("""
                         SELECT frontier.projection_content_hash,
+                               CASE WHEN frontier.completed_at IS NULL OR frontier.completed_at < revision.completed_at
+                                    THEN revision.completed_at END AS awaiting_since,
                                frontier.resolver_set_version IS NOT DISTINCT FROM :resolverVersion AND NOT EXISTS (
                                    SELECT 1
                                    FROM service_resource_interaction interaction
@@ -127,6 +137,7 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
                           ON published.service_id = frontier.service_id
                          AND published.indexed_commit_id = frontier.indexed_commit_id
                          AND published.publication_generation = frontier.publication_generation
+                        JOIN indexed_commit revision ON revision.id = published.indexed_commit_id
                         JOIN architecture_projection_contract contract ON contract.id = 1
                         WHERE frontier.service_id = :serviceId
                           AND frontier.indexed_commit_id = :commitId
@@ -143,7 +154,8 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
                 .param("resolverVersion", resolverSetVersion)
                 .query((rs, rowNumber) -> new PublishableFrontier(
                         rs.getString("projection_content_hash"),
-                        rs.getBoolean("reusable_for_commit")))
+                        rs.getBoolean("reusable_for_commit"),
+                        rs.getObject("awaiting_since", OffsetDateTime.class)))
                 .optional()
                 .orElse(null);
     }
@@ -329,7 +341,7 @@ public class JdbcArchitectureProjectionStore implements ArchitectureProjectionSt
         }
     }
 
-    private record PublishableFrontier(String contentHash, boolean reusableForCommit) {}
+    private record PublishableFrontier(String contentHash, boolean reusableForCommit, OffsetDateTime awaitingSince) {}
 
     private record SupportRow(UUID interactionId, UUID supportId, String role) {}
 

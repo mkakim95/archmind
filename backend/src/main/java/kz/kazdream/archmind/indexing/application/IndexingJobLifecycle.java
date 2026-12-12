@@ -19,6 +19,8 @@ import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogIndexingSt
 import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogIndexingStatusPort.IndexingStatusUpdate;
 import kz.kazdream.archmind.servicecatalog.application.port.in.CatalogFrontierUpdateOutcome;
 import kz.kazdream.archmind.servicecatalog.domain.IndexingStatus;
+import kz.kazdream.archmind.operations.infrastructure.OperationsMetrics;
+import kz.kazdream.archmind.operations.infrastructure.OperationsMetrics.Result;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -103,12 +105,14 @@ public class IndexingJobLifecycle {
             IndexingFailure failure) {
         jobs.markRetryable(job.id(), job.claimToken(), progress, availableAt, failure, clock.instant());
         record(job, IndexingStatus.PENDING);
+        OperationsMetrics.GLOBAL.indexFinished(Result.RETRYABLE, job.claimAt(), job.createdAt(), clock.instant());
     }
 
     @Transactional
     public void failed(IndexingJob job, IndexingProgress progress, IndexingFailure failure) {
         jobs.markFailed(job.id(), job.claimToken(), progress, failure, clock.instant());
         record(job, IndexingStatus.FAILED);
+        OperationsMetrics.GLOBAL.indexFinished(Result.FAILED, job.claimAt(), job.createdAt(), clock.instant());
     }
 
     /** Ends a run that an operator asked to stop, keeping the counters it reached. */
@@ -116,6 +120,7 @@ public class IndexingJobLifecycle {
     public void cancelled(IndexingJob job, IndexingProgress progress) {
         jobs.markCancelled(job.id(), job.claimToken(), progress, clock.instant());
         record(job, IndexingStatus.CANCELLED);
+        OperationsMetrics.GLOBAL.indexFinished(Result.CANCELLED, job.claimAt(), job.createdAt(), clock.instant());
         LOGGER.info(
                 "Indexing job cancelled service={} job={} branch={} commit={} total={} processed={} skipped={} deleted={} failed={}",
                 job.serviceId(), job.id(), job.branch(), job.targetCommitSha(),
@@ -159,6 +164,7 @@ public class IndexingJobLifecycle {
         }
         reconciliationRequests.request(job.serviceId(), job.indexedCommitId(), "INDEXING_SUCCEEDED");
         reconciliationRequests.requestAffectedBy(job.serviceId(), "RELATED_SERVICE_FACTS_CHANGED");
+        OperationsMetrics.GLOBAL.indexFinished(Result.COMPLETED, job.claimAt(), job.createdAt(), completedAt);
         long durationMillis = Duration.between(
                         job.startedAt() == null ? job.createdAt() : job.startedAt(), completedAt)
                 .toMillis();
