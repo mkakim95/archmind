@@ -60,6 +60,28 @@ class GiteaOrganizationDiscoveryTest {
         server.verify();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"<?page=3>; rel=\"last\"", "<?page=1>; rel=\"last\", <?page=2>; rel=\"next\""})
+    void rejectsLastPageContradictingPresenceOrAbsenceOfNext(String links) {
+        server.expect(requestTo(BASE_URL + "/orgs/platform/repos?page=1&limit=50"))
+                .andRespond(withSuccess(REPOSITORY, MediaType.APPLICATION_JSON).header("Link", links));
+        assertFailure(SourceFailureType.MALFORMED_RESPONSE);
+        server.verify();
+    }
+
+    @Test
+    void unrelatedLinksStillRequireAnEmptyPage() {
+        String unrelated = "<https://other.example/docs>; rel=\"help\"";
+        server.expect(requestTo(BASE_URL + "/orgs/platform/repos?page=1&limit=50"))
+                .andRespond(withSuccess(REPOSITORY, MediaType.APPLICATION_JSON).header("Link", unrelated));
+        server.expect(requestTo(BASE_URL + "/orgs/platform/repos?page=2&limit=50"))
+                .andRespond(withSuccess("[]", MediaType.APPLICATION_JSON).header("Link", unrelated));
+        var first = client.list("platform", null, 50);
+        assertThat(first.nextCursor()).isEqualTo("2");
+        assertThat(client.list("platform", first.nextCursor(), 50).nextCursor()).isNull();
+        server.verify();
+    }
+
     @Test
     void respectsServerCapWithoutFollowingOtherOrigins() {
         server.expect(requestTo(BASE_URL + "/orgs/platform/repos?page=1&limit=50"))

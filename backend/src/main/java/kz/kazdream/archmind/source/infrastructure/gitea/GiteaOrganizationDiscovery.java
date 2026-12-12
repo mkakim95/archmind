@@ -70,19 +70,11 @@ final class GiteaOrganizationDiscovery implements RepositoryDiscoveryClient {
             items.add(entry);
         }
         Long total = totalCount(response.getHeaders());
-        boolean more = hasNext(response.getHeaders(), page, items.isEmpty());
-        if (total != null) {
-            if (items.size() > total) {
-                throw malformed();
-            }
-            if (page == 1) {
-                if (!response.getHeaders().containsHeader(HttpHeaders.LINK) && items.size() == total) {
-                    more = false;
-                }
-                if (more != (items.size() < total)) {
-                    throw malformed();
-                }
-            }
+        boolean probeNext = !items.isEmpty() && !(page == 1 && total != null && items.size() == total);
+        boolean more = hasNext(response.getHeaders(), page, probeNext);
+        if (more && items.isEmpty() || total != null && (items.size() > total
+                || page == 1 && more != (items.size() < total))) {
+            throw malformed();
         }
         return new Page(items, more ? Integer.toString(page + 1) : null, total);
     }
@@ -167,50 +159,64 @@ final class GiteaOrganizationDiscovery implements RepositoryDiscoveryClient {
         }
     }
 
-    private static boolean hasNext(HttpHeaders headers, int page, boolean empty) {
-        var links = headers.getOrEmpty(HttpHeaders.LINK);
-        if (links.isEmpty()) {
-            return !empty;
-        }
+    private static boolean hasNext(HttpHeaders headers, int page, boolean fallback) {
         boolean next = false;
-        for (String header : links) {
+        boolean pagination = false;
+        Integer last = null;
+        for (String header : headers.getOrEmpty(HttpHeaders.LINK)) {
             for (String part : header.split(",", -1)) {
                 var link = LINK.matcher(part.strip());
                 if (!link.matches()) {
                     throw malformed();
                 }
-                if ("next".equals(link.group(2))) {
-                    if (empty || next || !validNext(link.group(1), page + 1)) {
-                        throw malformed();
+                switch (link.group(2)) {
+                    case "next" -> {
+                        if (next || pageNumber(link.group(1)) != page + 1) {
+                            throw malformed();
+                        }
+                        next = true;
                     }
-                    next = true;
+                    case "last" -> {
+                        if (last != null) {
+                            throw malformed();
+                        }
+                        last = pageNumber(link.group(1));
+                    }
+                    case "first", "prev" -> { }
+                    default -> { continue; }
                 }
+                pagination = true;
             }
         }
-        return next;
+        if (last != null && (last < page || next != (last > page))) {
+            throw malformed();
+        }
+        return pagination ? next : fallback;
     }
 
     // Only inspect the advertised page number. The URL itself is never used for a request.
-    private static boolean validNext(String target, int expected) {
-        String query;
+    private static int pageNumber(String target) {
         try {
-            query = URI.create(target).getRawQuery();
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
-        if (query == null) {
-            return false;
-        }
-        boolean found = false;
-        for (String field : query.split("&")) {
-            if (field.startsWith("page=")) {
-                if (found || !field.equals("page=" + expected)) {
-                    return false;
-                }
-                found = true;
+            String query = URI.create(target).getRawQuery();
+            if (query == null) {
+                throw malformed();
             }
+            Integer page = null;
+            for (String field : query.split("&")) {
+                if (field.startsWith("page=")) {
+                    if (page != null || !field.matches("page=[1-9][0-9]*")) {
+                        throw malformed();
+                    }
+                    page = Integer.parseInt(field.substring(5));
+                }
+            }
+            if (page == null) {
+                throw malformed();
+            }
+            return page;
+        } catch (IllegalArgumentException e) {
+            throw malformed();
         }
-        return found;
     }
 
     private static SourceClientException malformed() {
