@@ -144,10 +144,11 @@ archmind:
       # file, so it saves the analysis and embedding work but not the download. Set to 0 to
       # index a file of any size.
       max-file-size: ${ARCHMIND_INDEXING_MAX_FILE_SIZE:512KB}
-    # How many files may fail permanently before a run gives up. One file an analyzer cannot
-    # parse is isolated and counted, not a reason to cancel a whole repository; a run that
-    # fails wholesale is. A job aborts once failures exceed both bounds, and only permanent
-    # failures count — a provider or database failure still retries the job as a whole.
+      # Optional scope-overrides entries have an Ant pattern and a role. First match wins.
+      # Hard path, extension and size exclusions always take precedence.
+      scope-overrides: []
+    # Stop collecting diagnostics early when both limits are exceeded. A required file
+    # failure always prevents publication, even below the thresholds.
     file-failure-tolerance:
       min-failed-files: ${ARCHMIND_INDEXING_MIN_FAILED_FILES:5}
       max-failed-file-ratio: ${ARCHMIND_INDEXING_MAX_FAILED_FILE_RATIO:0.1}

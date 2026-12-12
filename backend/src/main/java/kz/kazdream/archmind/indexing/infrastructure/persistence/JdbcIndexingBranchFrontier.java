@@ -30,7 +30,7 @@ final class JdbcIndexingBranchFrontier {
                     )
                     """;
         } else {
-            predecessorClause = "AND branch.head_commit_sha IS NULL";
+            predecessorClause = "AND branch.head_commit_sha IS NOT DISTINCT FROM :beforeCommitSha";
         }
         var statement = jdbc.sql("""
                         UPDATE repository_branch branch
@@ -46,11 +46,8 @@ final class JdbcIndexingBranchFrontier {
                         """ + predecessorClause)
                 .param("targetCommitSha", target.targetCommitSha())
                 .param("at", databaseTime(transitionedAt))
-                .param("branchId", target.branchId());
-        if (target.type() == IndexingJobType.INCREMENTAL
-                || target.trigger() == IndexingTrigger.MANUAL) {
-            statement = statement.param("beforeCommitSha", target.beforeCommitSha(), Types.VARCHAR);
-        }
+                .param("branchId", target.branchId())
+                .param("beforeCommitSha", target.beforeCommitSha(), Types.VARCHAR);
         int updated = statement.update();
         if (updated != 1) {
             throw new IllegalStateException(

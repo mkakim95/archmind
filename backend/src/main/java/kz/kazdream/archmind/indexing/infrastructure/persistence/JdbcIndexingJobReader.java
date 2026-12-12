@@ -7,6 +7,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import kz.kazdream.archmind.indexing.application.port.out.IndexingJobRepository.BranchPosition;
 import kz.kazdream.archmind.indexing.domain.IndexingJob;
 import kz.kazdream.archmind.indexing.domain.IndexingJobStatus;
 import kz.kazdream.archmind.indexing.domain.IndexingJobType;
@@ -39,6 +40,40 @@ final class JdbcIndexingJobReader {
 
     JdbcIndexingJobReader(JdbcClient jdbc) {
         this.jdbc = jdbc;
+    }
+
+    BranchPosition observeBranch(UUID serviceId, String eventTarget) {
+        return jdbc.sql("""
+                SELECT b.id, b.head_commit_sha, c.publication_generation,
+                    (WITH RECURSIVE work AS (
+                         SELECT ic.commit_sha, j.before_commit_sha, j.created_at, j.id
+                         FROM indexing_job j JOIN indexed_commit ic ON ic.id = j.indexed_commit_id
+                         WHERE ic.branch_id = b.id AND j.status IN ('ACCEPTED', 'RETRYABLE', 'RUNNING')
+                           AND j.cancel_requested_at IS NULL
+                     ), reachable(sha) AS (
+                         SELECT commit_sha FROM work WHERE before_commit_sha IS NOT DISTINCT FROM b.head_commit_sha
+                         UNION
+                         SELECT w.commit_sha FROM work w JOIN reachable r ON r.sha = w.before_commit_sha
+                     )
+                     SELECT commit_sha FROM work WHERE commit_sha IN (SELECT sha FROM reachable)
+                     ORDER BY created_at DESC, id DESC LIMIT 1) AS pending,
+                    EXISTS (SELECT 1 FROM indexed_commit ic
+                            WHERE ic.branch_id = b.id AND ic.commit_sha = :target) AS known
+                FROM service_catalog_entry c JOIN repository_branch b ON b.id = c.indexed_branch_id
+                WHERE c.service_id = :service
+                """).param("service", serviceId).param("target", eventTarget)
+                .query((rs, row) -> new BranchPosition(rs.getObject("id", UUID.class),
+                        rs.getString("head_commit_sha"), rs.getString("pending"),
+                        rs.getLong("publication_generation"), eventTarget, rs.getBoolean("known"))).single();
+    }
+
+    boolean lockIfCurrent(UUID serviceId, BranchPosition observed) {
+        // Use a fresh statement after acquiring locks so a concurrent enqueue is visible too.
+        jdbc.sql("""
+                SELECT b.id FROM service_catalog_entry c JOIN repository_branch b ON b.id = c.indexed_branch_id
+                WHERE c.service_id = :service FOR NO KEY UPDATE OF c, b
+                """).param("service", serviceId).query(UUID.class).single();
+        return observed.equals(observeBranch(serviceId, observed.eventTarget()));
     }
 
     boolean isLatestJob(UUID jobId) {

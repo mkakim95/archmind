@@ -9,6 +9,8 @@ import kz.kazdream.archmind.servicecatalog.application.CatalogServiceReference;
 import kz.kazdream.archmind.servicecatalog.application.port.out.ManualFullReindexPort;
 import kz.kazdream.archmind.source.application.SourceRepositoryClients;
 import kz.kazdream.archmind.source.application.port.out.SourceChangeEventSink;
+import kz.kazdream.archmind.source.application.port.out.SourceClientException;
+import kz.kazdream.archmind.source.application.port.out.SourceFailureType;
 import kz.kazdream.archmind.source.application.port.out.SourceRepositoryClient;
 import kz.kazdream.archmind.source.domain.RepositoryCoordinates;
 import kz.kazdream.archmind.source.domain.SourceChangeEvent;
@@ -34,28 +36,33 @@ public class IncrementalIndexingScheduler implements SourceChangeEventSink, Manu
 
     @Override
     public void accept(SourceChangeEvent event) {
-        IndexingJobType jobType = event.beforeSha() == null
-                ? IndexingJobType.FULL
-                : IndexingJobType.INCREMENTAL;
-        var acceptance = lifecycle.accept(new IndexingJobRequest(
-                event.serviceId(),
-                event.provider(),
-                event.projectId(),
-                event.branch(),
-                event.beforeSha(),
-                event.afterSha(),
-                jobType,
-                IndexingTrigger.WEBHOOK,
-                null,
-                null));
-        LOGGER.info(
-                "Indexing job accepted service={} job={} provider={} branch={} commit={} scheduled={}",
-                event.serviceId(),
-                acceptance.job().id(),
-                event.provider(),
-                event.branch(),
-                event.afterSha(),
-                acceptance.scheduled());
+        SourceRepositoryClient client = clients.forRepository(event.repository());
+        for (int attempt = 0; attempt < 3; attempt++) {
+            var observed = lifecycle.observeBranch(event.serviceId(), event.afterSha());
+            // A delivery can be late or refer to a branch rewritten since it was sent.
+            // No transaction spans this provider read.
+            var branch = client.getBranch(event.repository(), event.branch());
+            if (!branch.name().equals(event.branch())) {
+                throw new SourceClientException(SourceFailureType.MALFORMED_RESPONSE, "Unexpected source branch");
+            }
+            String target = branch.headCommitSha();
+            if (target.equals(observed.tip())) {
+                return;
+            }
+            boolean incremental = !event.forced() && event.beforeSha() != null && event.beforeSha().equals(observed.tip())
+                    && event.afterSha().equals(target) && !observed.knownTarget();
+            var request = new IndexingJobRequest(event.serviceId(), event.provider(), event.projectId(),
+                    event.branch(), incremental ? event.beforeSha() : observed.head(), target,
+                    incremental ? IndexingJobType.INCREMENTAL : IndexingJobType.FULL,
+                    IndexingTrigger.WEBHOOK, null, null);
+            var accepted = lifecycle.acceptWebhook(request, observed);
+            if (accepted.isPresent()) {
+                LOGGER.info("Indexing webhook service={} job={} branch={} commit={} scheduled={}",
+                        event.serviceId(), accepted.get().job().id(), event.branch(), target, accepted.get().scheduled());
+                return;
+            }
+        }
+        throw new SourceClientException(SourceFailureType.TRANSIENT_FAILURE, "Branch moved during webhook admission");
     }
 
     @Override
@@ -73,6 +80,9 @@ public class IncrementalIndexingScheduler implements SourceChangeEventSink, Manu
                 : recovery.unpublishedPredecessor(service.serviceId()).orElse(null);
         var branch = client.getBranch(repository, service.indexedBranch());
         var commit = client.getCommit(repository, branch.headCommitSha());
+        if (!branch.name().equals(service.indexedBranch()) || !commit.sha().equals(branch.headCommitSha())) {
+            throw new SourceClientException(SourceFailureType.MALFORMED_RESPONSE, "Unexpected pinned source revision");
+        }
         var acceptance = lifecycle.accept(new IndexingJobRequest(
                 service.serviceId(),
                 service.provider(),

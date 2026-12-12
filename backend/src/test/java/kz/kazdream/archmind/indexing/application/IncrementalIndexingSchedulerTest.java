@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import kz.kazdream.archmind.indexing.application.port.out.LegacyIndexRecoveryStore;
 import kz.kazdream.archmind.source.application.SourceRepositoryClients;
@@ -18,6 +19,7 @@ import kz.kazdream.archmind.source.domain.SourceChangeEvent;
 import kz.kazdream.archmind.source.domain.SourceCommit;
 import kz.kazdream.archmind.source.domain.SourceDeliveryContext;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingJobRepository.Acceptance;
+import kz.kazdream.archmind.indexing.application.port.out.IndexingJobRepository.BranchPosition;
 import kz.kazdream.archmind.indexing.domain.IndexingJob;
 import kz.kazdream.archmind.indexing.domain.IndexingJobRequest;
 import kz.kazdream.archmind.indexing.domain.IndexingJobStatus;
@@ -38,14 +40,17 @@ class IncrementalIndexingSchedulerTest {
     @Test
     void convertsAnInitialNullBeforeWebhookToAFullSnapshotJob() {
         IndexingJobLifecycle lifecycle = mock(IndexingJobLifecycle.class);
-        when(lifecycle.accept(any())).thenReturn(new Acceptance(job(IndexingJobType.FULL), true));
-        var scheduler = new IncrementalIndexingScheduler(
-                lifecycle, clients(mock(SourceRepositoryClient.class)), mock(LegacyIndexRecoveryStore.class));
+        var position = new BranchPosition(UUID.randomUUID(), null, null, 0L, AFTER_SHA, false);
+        when(lifecycle.observeBranch(any(), any())).thenReturn(position);
+        when(lifecycle.acceptWebhook(any(), any())).thenReturn(Optional.of(new Acceptance(job(IndexingJobType.FULL), true)));
+        var client = mock(SourceRepositoryClient.class);
+        when(client.getBranch(ORDERS, "main")).thenReturn(new SourceBranch("main", AFTER_SHA));
+        var scheduler = new IncrementalIndexingScheduler(lifecycle, clients(client), mock(LegacyIndexRecoveryStore.class));
         ArgumentCaptor<IndexingJobRequest> request = ArgumentCaptor.forClass(IndexingJobRequest.class);
 
         scheduler.accept(event(null));
 
-        org.mockito.Mockito.verify(lifecycle).accept(request.capture());
+        org.mockito.Mockito.verify(lifecycle).acceptWebhook(request.capture(), any());
         assertThat(request.getValue().type()).isEqualTo(IndexingJobType.FULL);
         assertThat(request.getValue().trigger()).isEqualTo(IndexingTrigger.WEBHOOK);
         assertThat(request.getValue().beforeCommitSha()).isNull();
@@ -54,16 +59,40 @@ class IncrementalIndexingSchedulerTest {
     @Test
     void keepsAWebhookWithAPredecessorIncremental() {
         IndexingJobLifecycle lifecycle = mock(IndexingJobLifecycle.class);
-        when(lifecycle.accept(any())).thenReturn(new Acceptance(job(IndexingJobType.INCREMENTAL), true));
-        var scheduler = new IncrementalIndexingScheduler(
-                lifecycle, clients(mock(SourceRepositoryClient.class)), mock(LegacyIndexRecoveryStore.class));
+        var position = new BranchPosition(UUID.randomUUID(), BEFORE_SHA, null, 0L, AFTER_SHA, false);
+        when(lifecycle.observeBranch(any(), any())).thenReturn(position);
+        when(lifecycle.acceptWebhook(any(), any())).thenReturn(Optional.of(new Acceptance(job(IndexingJobType.INCREMENTAL), true)));
+        var client = mock(SourceRepositoryClient.class);
+        when(client.getBranch(ORDERS, "main")).thenReturn(new SourceBranch("main", AFTER_SHA));
+        var scheduler = new IncrementalIndexingScheduler(lifecycle, clients(client), mock(LegacyIndexRecoveryStore.class));
         ArgumentCaptor<IndexingJobRequest> request = ArgumentCaptor.forClass(IndexingJobRequest.class);
 
         scheduler.accept(event(BEFORE_SHA));
 
-        org.mockito.Mockito.verify(lifecycle).accept(request.capture());
+        org.mockito.Mockito.verify(lifecycle).acceptWebhook(request.capture(), any());
         assertThat(request.getValue().type()).isEqualTo(IndexingJobType.INCREMENTAL);
         assertThat(request.getValue().beforeCommitSha()).isEqualTo(BEFORE_SHA);
+    }
+
+    @Test
+    void rechecksTheProviderIfAnotherRequestOvertookTheHeadLookup() {
+        var lifecycle = mock(IndexingJobLifecycle.class);
+        var position = new BranchPosition(UUID.randomUUID(), BEFORE_SHA, null, 0L, AFTER_SHA, false);
+        when(lifecycle.observeBranch(any(), any())).thenReturn(position);
+        when(lifecycle.acceptWebhook(any(), any())).thenReturn(Optional.empty())
+                .thenReturn(Optional.of(new Acceptance(job(IndexingJobType.FULL), true)));
+        var client = mock(SourceRepositoryClient.class);
+        String latest = "c".repeat(40);
+        when(client.getBranch(ORDERS, "main")).thenReturn(
+                new SourceBranch("main", AFTER_SHA), new SourceBranch("main", latest));
+        var scheduler = new IncrementalIndexingScheduler(lifecycle, clients(client), mock(LegacyIndexRecoveryStore.class));
+
+        scheduler.accept(event(BEFORE_SHA));
+
+        var request = ArgumentCaptor.forClass(IndexingJobRequest.class);
+        org.mockito.Mockito.verify(lifecycle, org.mockito.Mockito.times(2)).acceptWebhook(request.capture(), any());
+        assertThat(request.getValue().targetCommitSha()).isEqualTo(latest);
+        assertThat(request.getValue().type()).isEqualTo(IndexingJobType.FULL);
     }
 
     @Test

@@ -19,5 +19,5 @@ public interface PushEventParser {
      */
     Optional<ParsedPushEvent> parse(String eventType, String payload);
 
-    record ParsedPushEvent(long projectId, String branch, String beforeSha, String afterSha) {}
+    record ParsedPushEvent(long projectId, String branch, String beforeSha, String afterSha, boolean forced) {}
 }

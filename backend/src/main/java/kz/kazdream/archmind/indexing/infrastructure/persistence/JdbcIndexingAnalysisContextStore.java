@@ -38,7 +38,9 @@ public class JdbcIndexingAnalysisContextStore implements IndexingAnalysisContext
     @Override
     public boolean requiresReconstruction(UUID repositoryId, String signature) {
         return jdbc.sql("""
-                SELECT EXISTS (
+                SELECT NOT EXISTS (
+                    SELECT FROM indexed_file WHERE repository_id = :repo AND retired_at IS NULL
+                ) OR EXISTS (
                     SELECT FROM indexed_file f LEFT JOIN analysis_context c ON c.indexed_file_id = f.id
                     WHERE f.repository_id = :repo AND f.retired_at IS NULL AND c.signature IS DISTINCT FROM :signature
                 )

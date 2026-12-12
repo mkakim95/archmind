@@ -14,6 +14,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
+import kz.kazdream.archmind.analysis.java.JavaSourceScopeClassifier;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -86,6 +87,11 @@ class SingleIndexingWorkerTest {
     private SingleIndexingWorker worker;
     private final Map<String, Integer> reads = new ConcurrentHashMap<>();
 
+    private static String contextSignature() {
+        var policy = IndexingFileFilter.from(IndexingProperties.Exclusions.none(), List.of(new JavaSourceScopeClassifier()));
+        return AnalyzerPipeline.sha256("analysis:detectors:" + policy.signature());
+    }
+
     @BeforeEach
     void setUp() {
         lifecycle = mock(IndexingJobLifecycle.class);
@@ -147,6 +153,7 @@ class SingleIndexingWorkerTest {
                 snapshots,
                 analyzers,
                 technologies,
+                List.of(new JavaSourceScopeClassifier()),
                 new IndexingProperties(
                         Duration.ofMinutes(2),
                         Duration.ofSeconds(2),
@@ -159,6 +166,62 @@ class SingleIndexingWorkerTest {
                         fileFailureTolerance,
                         EmbeddingProperties.APPROVED_MODEL),
                 clock);
+    }
+
+    @Test
+    void fallsBackOnceBeforeReadingAnIncompleteDiffAndExcludesFixturesFromBothPasses() {
+        var job = job(IndexingJobType.INCREMENTAL);
+        when(lifecycle.claimNext()).thenReturn(Optional.of(job));
+        when(changes.load(any())).thenReturn(new SourceChangeSet(event(job), new SourceCommit(AFTER, NOW, NOW),
+                List.of(new SourceFileChange(SourceChangeType.DELETED, "keep", "keep")), false,
+                path -> { throw new AssertionError("incomplete diff read"); }));
+        when(snapshots.load(job.repository(), AFTER)).thenReturn(snapshot(Map.of(
+                "src/main/java/Test.java", "class Test {}",
+                "src/test/java/Test.java", "class Test {}",
+                "src/test/resources/application.properties", "property=ignored")));
+        when(files.findActivePaths(job.repositoryId())).thenReturn(List.of("src/test/java/Test.java"));
+        when(analyzers.contextCollector()).thenReturn(acceptingCollector(path -> true));
+        when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
+        when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
+        worker.runOne();
+        verify(changes).load(any());
+        verify(snapshots).load(job.repository(), AFTER);
+        assertThat(reads).containsExactlyEntriesOf(Map.of("src/main/java/Test.java", 1));
+        verify(stage).tryDelete(job.id(), job.claimToken(), "src/test/java/Test.java");
+        verify(stage, never()).tryDelete(any(), any(), eq("keep"));
+        verify(lifecycle).analysisCompleted(eq(job), any());
+    }
+
+    @Test
+    void excludedRenameRetiresBothPathsWithoutDownloadingTheDestination() {
+        var job = job(IndexingJobType.INCREMENTAL);
+        when(lifecycle.claimNext()).thenReturn(Optional.of(job));
+        when(changes.load(any())).thenReturn(new SourceChangeSet(event(job), new SourceCommit(AFTER, NOW, NOW),
+                List.of(new SourceFileChange(SourceChangeType.RENAMED, "old.java", "src/test/java/Test.java")), true,
+                path -> { throw new AssertionError("excluded content read"); }));
+        worker.runOne();
+        verify(stage).tryDelete(job.id(), job.claimToken(), "old.java");
+        verify(stage).tryDelete(job.id(), job.claimToken(), "src/test/java/Test.java");
+        verify(lifecycle).analysisCompleted(eq(job), any());
+    }
+
+    @Test
+    void renewsTheLeaseDuringSlowProviderDiscovery() {
+        var job = job(IndexingJobType.FULL);
+        var beat = new java.util.concurrent.CountDownLatch(1);
+        when(lifecycle.claimNext()).thenReturn(Optional.of(job));
+        when(jobs.heartbeat(eq(job.id()), eq(job.claimToken()), any(), any())).thenAnswer(call -> {
+            beat.countDown();
+            return false;
+        });
+        when(snapshots.load(job.repository(), AFTER)).thenAnswer(call -> {
+            assertThat(beat.await(4, TimeUnit.SECONDS)).isTrue();
+            return snapshot(Map.of());
+        });
+        worker = worker(DataSize.ofMegabytes(1), IndexingProperties.Exclusions.none(),
+                IndexingProperties.FileFailureTolerance.none(), Clock.systemUTC());
+        worker.runOne();
+        verify(lifecycle).analysisCompleted(eq(job), any());
     }
 
     @Test
@@ -180,7 +243,7 @@ class SingleIndexingWorkerTest {
                 .thenReturn(Optional.of(new IndexingFileStore.CurrentFile(
                         UUID.randomUUID(),
                         AnalyzerPipeline.sha256("class Same {}"),
-                        "pipeline@1;technology=unsupported;context=" + AnalyzerPipeline.sha256("analysis:detectors"))));
+                        "pipeline@1;technology=unsupported;context=" + contextSignature())));
 
         assertThat(worker.runOne()).isTrue();
 
@@ -321,14 +384,14 @@ class SingleIndexingWorkerTest {
                 .thenReturn(Optional.of(new IndexingFileStore.CurrentFile(
                         UUID.randomUUID(),
                         AnalyzerPipeline.sha256("class App {}"),
-                        "pipeline@1;technology=unsupported;context=" + AnalyzerPipeline.sha256("analysis:detectors"))));
+                        "pipeline@1;technology=unsupported;context=" + contextSignature())));
 
         worker.runOne();
 
         verify(analyzers).analyze(any(), eq(persistedContext));
         verify(stage).tryReplace(eq(job.id()), eq(job.claimToken()), eq("src/App.java"),
                 argThat(json -> mapper.readValue(json, StagedReplacement.class).parserVersion()
-                        .equals("pipeline@2;technology=unsupported;context=" + AnalyzerPipeline.sha256("analysis:detectors"))));
+                        .equals("pipeline@2;technology=unsupported;context=" + contextSignature())));
     }
 
     @Test
@@ -339,7 +402,7 @@ class SingleIndexingWorkerTest {
         when(files.findCurrent(job.repositoryId(), "src/Same.java"))
                 .thenReturn(Optional.of(new IndexingFileStore.CurrentFile(
                         UUID.randomUUID(), AnalyzerPipeline.sha256("class Same {}"),
-                        "pipeline@1;technology=unsupported;context=" + AnalyzerPipeline.sha256("analysis:detectors"))));
+                        "pipeline@1;technology=unsupported;context=" + contextSignature())));
         when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
 
@@ -363,7 +426,7 @@ class SingleIndexingWorkerTest {
                 .thenReturn(Optional.of(new IndexingFileStore.CurrentFile(
                         UUID.randomUUID(),
                         AnalyzerPipeline.sha256("class Same {}"),
-                        "pipeline@1;technology=unsupported;context=" + AnalyzerPipeline.sha256("analysis:detectors"))));
+                        "pipeline@1;technology=unsupported;context=" + contextSignature())));
         when(analyzers.parserVersion(any(), any())).thenReturn("pipeline@1");
         when(analyzers.analyze(any(), any())).thenReturn(FileAnalysisResult.empty());
 
@@ -629,7 +692,7 @@ class SingleIndexingWorkerTest {
         when(files.findCurrent(job.repositoryId(), "src/Same.java"))
                 .thenReturn(Optional.of(new IndexingFileStore.CurrentFile(
                         UUID.randomUUID(), AnalyzerPipeline.sha256("class Same {}"),
-                        "pipeline@1;technology=unsupported;context=" + AnalyzerPipeline.sha256("analysis:detectors"))));
+                        "pipeline@1;technology=unsupported;context=" + contextSignature())));
         when(analyzers.analyze(any(), any())).thenThrow(new IllegalStateException("unparseable file"));
         worker = worker(DataSize.ofMegabytes(16), IndexingProperties.Exclusions.none(),
                 new IndexingProperties.FileFailureTolerance(5, 0.1));
@@ -853,6 +916,11 @@ class SingleIndexingWorkerTest {
     private static RepositoryContextCollector acceptingCollector(
             java.util.function.Predicate<String> accepted) {
         return new RepositoryContextCollector() {
+
+            @Override
+            public boolean supportsIncremental() {
+                return true;
+            }
 
             @Override
             public boolean accepts(String path) {

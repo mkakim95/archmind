@@ -51,12 +51,8 @@ final class JdbcIndexingJobLeasing {
                           )
                           AND (
                               (job.job_type = 'FULL' AND (
-                                  (job.trigger_type = 'MANUAL' AND (
-                                      repo_branch.head_commit_sha IS NOT DISTINCT FROM job.before_commit_sha
-                                      OR repo_branch.head_commit_sha = indexed.commit_sha
-                                  ))
-                                  OR (job.trigger_type = 'WEBHOOK'
-                                      AND repo_branch.head_commit_sha IS NULL)
+                                  repo_branch.head_commit_sha IS NOT DISTINCT FROM job.before_commit_sha
+                                  OR (job.trigger_type = 'MANUAL' AND repo_branch.head_commit_sha = indexed.commit_sha)
                               ))
                               OR (
                                   job.job_type = 'INCREMENTAL'

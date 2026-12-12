@@ -2,6 +2,7 @@ package kz.kazdream.archmind.indexing.infrastructure.persistence;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -113,6 +114,45 @@ class JdbcIncrementalParityIT {
         });
     }
 
+    @Test
+    void missingThenAddedAndRemovedPropertyCannotResolveFromTestSources() {
+        snapshot(A, Map.of(LISTENER, JAVA, "src/test/java/Consumer.java", JAVA,
+                "src/test/resources/application.properties", "events.resource.topic=resource.test"));
+        index(null, A);
+        assertThat(reads).containsOnly(LISTENER);
+        assertThat(topics()).doesNotContain("resource.test");
+
+        reads.clear();
+        change(B, CONFIG, "events.resource.topic=resource.changed");
+        index(A, B);
+        assertThat(reads).containsExactlyInAnyOrder(CONFIG, LISTENER);
+        assertThat(topics()).containsExactly("resource.changed");
+
+        reads.clear();
+        String next = "c".repeat(40);
+        change(next, CONFIG, null);
+        index(B, next);
+        assertThat(reads).containsOnly(LISTENER);
+        assertThat(topics()).doesNotContain("resource.changed", "resource.test");
+    }
+
+    @Test
+    void renameSwapPublishesBothTargetChunks() {
+        snapshot(A, Map.of("a.txt", "first", "b.txt", "second"));
+        index(null, A);
+        var renames = List.of(new SourceFileChange(SourceChangeType.RENAMED, "a.txt", "b.txt"),
+                new SourceFileChange(SourceChangeType.RENAMED, "b.txt", "a.txt"));
+        when(source.load(any(SourceChangeEvent.class))).thenAnswer(call -> new SourceChangeSet(
+                call.getArgument(0), new SourceCommit(B, null, Instant.now()), renames, true,
+                Map.of("b.txt", "first", "a.txt", "second")::get));
+        index(A, B);
+        assertThat(jdbc.sql("""
+                SELECT f.path || '=' || c.content FROM active_code_chunk c
+                JOIN indexed_file f ON c.indexed_file_id = f.id WHERE c.service_id = :id
+                """).param("id", service).query(String.class).list())
+                .containsExactlyInAnyOrder("a.txt=second", "b.txt=first");
+    }
+
     private List<String> topics() {
         return jdbc.sql("SELECT name FROM fact_search_entry WHERE service_id = :service AND kind = 'KAFKA_TOPIC'")
                 .param("service", service).query(String.class).list();
@@ -140,10 +180,14 @@ class JdbcIncrementalParityIT {
     }
 
     private void change(String sha, String path, String value) {
-        var file = new SourceChangedFileContent(new SourceFileChange(
-                value == null ? SourceChangeType.DELETED : SourceChangeType.MODIFIED, path, path), value);
-        when(source.load(any(SourceChangeEvent.class))).thenAnswer(call -> new SourceChangeSet(
-                call.getArgument(0), new SourceCommit(sha, null, Instant.now()), List.of(file)));
+        var file = new SourceFileChange(value == null ? SourceChangeType.DELETED : SourceChangeType.MODIFIED, path, path);
+        doAnswer(call -> new SourceChangeSet(
+                call.getArgument(0), new SourceCommit(sha, null, Instant.now()), List.of(file), true, requested -> {
+                    reads.add(requested);
+                    if (requested.equals(LISTENER)) return JAVA;
+                    if (requested.equals(path)) return value;
+                    throw new AssertionError("unrelated read " + requested);
+                })).when(source).load(any(SourceChangeEvent.class));
     }
 
     private void index(String before, String after) {

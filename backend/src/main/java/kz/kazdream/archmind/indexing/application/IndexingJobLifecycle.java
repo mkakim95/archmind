@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingJobRepository;
+import kz.kazdream.archmind.indexing.application.port.out.IndexingJobRepository.BranchPosition;
 import kz.kazdream.archmind.indexing.domain.IndexingCancellation;
 import kz.kazdream.archmind.indexing.domain.IndexingFailure;
 import kz.kazdream.archmind.indexing.domain.IndexingJob;
@@ -65,6 +66,16 @@ public class IndexingJobLifecycle {
         this.properties = properties;
         this.publication = publication;
         this.clock = clock;
+    }
+
+    public BranchPosition observeBranch(UUID serviceId, String eventTarget) {
+        return jobs.observeBranch(serviceId, eventTarget);
+    }
+
+    @Transactional
+    public Optional<IndexingJobRepository.Acceptance> acceptWebhook(
+            IndexingJobRequest request, BranchPosition observed) {
+        return jobs.lockIfCurrent(request.serviceId(), observed) ? Optional.of(accept(request)) : Optional.empty();
     }
 
     @Transactional

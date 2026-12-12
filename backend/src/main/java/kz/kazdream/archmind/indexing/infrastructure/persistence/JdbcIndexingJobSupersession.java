@@ -4,6 +4,7 @@ import static kz.kazdream.archmind.indexing.infrastructure.persistence.IndexingP
 
 import java.sql.Types;
 import java.time.Instant;
+import java.util.UUID;
 import kz.kazdream.archmind.indexing.domain.IndexingJob;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -40,7 +41,7 @@ final class JdbcIndexingJobSupersession {
                                       AND branch.head_commit_sha IS DISTINCT FROM job.before_commit_sha
                                       AND branch.head_commit_sha IS DISTINCT FROM indexed.commit_sha)
                                   OR (job.trigger_type = 'WEBHOOK'
-                                      AND branch.head_commit_sha IS NOT NULL)
+                                      AND branch.head_commit_sha IS DISTINCT FROM job.before_commit_sha)
                               )
                             RETURNING job.indexed_commit_id
                         )
@@ -55,6 +56,32 @@ final class JdbcIndexingJobSupersession {
                 .param("idempotencyKey", idempotencyKey, Types.VARCHAR)
                 .update();
         catalog.reconcileAfterSupersession(supersededAt);
+    }
+
+    /** A verified branch rewrite or gap invalidates every queued step except the pinned target. */
+    void supersedeDivergentJobs(UUID branchId, UUID target, Instant at) {
+        // Locking the branch excludes publication. Revoke obsolete leases immediately so that
+        // a second rewrite back to the same SHA can issue a new claim without waiting for expiry.
+        var obsolete = jdbc.sql("""
+                WITH obsolete AS (
+                    UPDATE indexing_job j SET status = 'SUPERSEDED', finished_at = :at, updated_at = :at,
+                           claim_at = NULL, claim_token = NULL, heartbeat_at = NULL,
+                           last_error = 'SUPERSEDED_BY_PROVIDER_HEAD', failure_detail = NULL
+                    FROM indexed_commit ic WHERE ic.id = j.indexed_commit_id AND ic.branch_id = :branch
+                      AND ic.id <> :target AND j.status IN ('ACCEPTED', 'RETRYABLE', 'RUNNING')
+                    RETURNING j.id, j.indexed_commit_id
+                ), retired AS (
+                    UPDATE indexed_commit SET status = 'RETIRED', completed_at = :at, updated_at = :at,
+                           last_error = 'SUPERSEDED_BY_PROVIDER_HEAD'
+                    WHERE id IN (SELECT indexed_commit_id FROM obsolete) AND status <> 'SUCCEEDED'
+                )
+                SELECT id FROM obsolete
+                """).param("branch", branchId).param("target", target).param("at", databaseTime(at))
+                .query(UUID.class).list();
+        if (!obsolete.isEmpty()) {
+            // A concurrent staged write might have committed while the update waited for its lock.
+            jdbc.sql("DELETE FROM index_stage WHERE job_id IN (:jobs)").param("jobs", obsolete).update();
+        }
     }
 
     void supersedeOlderQueuedJobs(IndexingJob fullJob, Instant supersededAt) {

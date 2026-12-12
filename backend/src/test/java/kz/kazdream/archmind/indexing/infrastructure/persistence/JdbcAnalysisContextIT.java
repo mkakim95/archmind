@@ -51,6 +51,8 @@ class JdbcAnalysisContextIT extends IndexDatabase {
             tx.executeWithoutResult(status -> {
                 assertThat(contexts.requiresReconstruction(repo, pipeline.contextSignature())).isTrue();
                 files.deletePath(service, repo, "src/example.txt", Instant.now());
+                // An empty index has no persisted policy version to validate.
+                assertThat(contexts.requiresReconstruction(repo, pipeline.contextSignature())).isTrue();
                 write(job, files, pipeline.prepareContext(List.of(listener, config)), listener, config, unrelated);
                 assertThat(contexts.requiresReconstruction(repo, pipeline.contextSignature())).isFalse();
                 assertThat(contexts.requiresReconstruction(repo, "changed")).isTrue();

@@ -3,38 +3,40 @@ package kz.kazdream.archmind.indexing.application;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import kz.kazdream.archmind.indexing.application.port.out.IndexStage;
+import kz.kazdream.archmind.indexing.application.port.out.IndexingAnalysisContextStore;
+import kz.kazdream.archmind.indexing.application.port.out.IndexingFileStore;
+import kz.kazdream.archmind.indexing.application.port.out.IndexingJobRepository;
+import kz.kazdream.archmind.indexing.application.port.out.RepositoryContextCollector;
+import kz.kazdream.archmind.indexing.application.port.out.SourceScopeClassifier;
+import kz.kazdream.archmind.indexing.domain.IndexingFailure;
+import kz.kazdream.archmind.indexing.domain.IndexingJob;
+import kz.kazdream.archmind.indexing.domain.IndexingJobType;
+import kz.kazdream.archmind.indexing.domain.IndexingProgress;
+import kz.kazdream.archmind.indexing.domain.analysis.IndexingFileInput;
+import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext.SnapshotFile;
+import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext;
+import kz.kazdream.archmind.indexing.domain.analysis.StagedReplacement;
+import kz.kazdream.archmind.indexing.infrastructure.IndexingProperties;
 import kz.kazdream.archmind.source.application.port.in.SourceChangeDataPort;
 import kz.kazdream.archmind.source.application.port.in.SourceSnapshotDataPort;
 import kz.kazdream.archmind.source.application.port.out.SourceClientException;
 import kz.kazdream.archmind.source.domain.SourceChangeEvent;
 import kz.kazdream.archmind.source.domain.SourceChangeType;
 import kz.kazdream.archmind.source.domain.SourceDeliveryContext;
-import kz.kazdream.archmind.indexing.application.port.out.IndexingAnalysisContextStore;
-import kz.kazdream.archmind.indexing.application.port.out.IndexingFileStore;
-import kz.kazdream.archmind.indexing.application.port.out.IndexingJobRepository;
-import kz.kazdream.archmind.indexing.application.port.out.IndexStage;
-import kz.kazdream.archmind.indexing.domain.analysis.StagedReplacement;
-import tools.jackson.databind.ObjectMapper;
-import kz.kazdream.archmind.indexing.application.port.out.RepositoryContextCollector;
-import kz.kazdream.archmind.indexing.domain.IndexingFailure;
-import kz.kazdream.archmind.indexing.domain.IndexingJob;
-import kz.kazdream.archmind.indexing.domain.IndexingJobType;
-import kz.kazdream.archmind.indexing.domain.IndexingProgress;
-import kz.kazdream.archmind.indexing.domain.analysis.IndexingFileInput;
-import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext;
-import kz.kazdream.archmind.indexing.domain.analysis.RepositoryAnalysisContext.SnapshotFile;
-import kz.kazdream.archmind.indexing.infrastructure.IndexingProperties;
+import kz.kazdream.archmind.source.domain.SourceFileChange;
+import kz.kazdream.archmind.source.domain.SourceRepositorySnapshot;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.TransientDataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class SingleIndexingWorker {
@@ -69,6 +71,7 @@ public class SingleIndexingWorker {
             SourceSnapshotDataPort snapshots,
             AnalyzerPipeline analyzers,
             TechnologyDetectionPipeline technologies,
+            List<SourceScopeClassifier> classifiers,
             IndexingProperties properties) {
         this(
                 lifecycle,
@@ -81,6 +84,7 @@ public class SingleIndexingWorker {
                 snapshots,
                 analyzers,
                 technologies,
+                classifiers,
                 properties,
                 Clock.systemUTC());
     }
@@ -96,6 +100,7 @@ public class SingleIndexingWorker {
             SourceSnapshotDataPort snapshots,
             AnalyzerPipeline analyzers,
             TechnologyDetectionPipeline technologies,
+            List<SourceScopeClassifier> classifiers,
             IndexingProperties properties,
             Clock clock) {
         this.lifecycle = lifecycle;
@@ -109,8 +114,9 @@ public class SingleIndexingWorker {
         this.analyzers = analyzers;
         this.technologies = technologies;
         this.properties = properties;
-        this.fileFilter = IndexingFileFilter.from(properties.exclusions());
-        this.contextSignature = AnalyzerPipeline.sha256(analyzers.contextSignature() + ":" + technologies.contextSignature());
+        this.fileFilter = IndexingFileFilter.from(properties.exclusions(), classifiers);
+        this.contextSignature = AnalyzerPipeline.sha256(analyzers.contextSignature() + ":"
+                + technologies.contextSignature() + ":" + fileFilter.signature());
         this.clock = clock;
     }
 
@@ -130,7 +136,11 @@ public class SingleIndexingWorker {
             if (claimed.isEmpty()) {
                 return false;
             }
-            execute(claimed.get());
+            try {
+                execute(claimed.get());
+            } catch (IndexingLeaseLostException lost) {
+                LOGGER.info("Discarded obsolete indexing attempt job={}", claimed.get().id());
+            }
             return true;
         } finally {
             executing.set(false);
@@ -144,18 +154,23 @@ public class SingleIndexingWorker {
                 "Indexing job started service={} job={} branch={} commit={} type={} attempt={}",
                 job.serviceId(), job.id(), job.branch(), job.targetCommitSha(), job.type(), job.attemptCount());
         try {
-            boolean reconstruct = job.requiresFullRefresh()
-                    || !analyzers.contextCollector().supportsIncremental()
-                    || analysisContexts.requiresReconstruction(job.repositoryId(), contextSignature);
-            if (!reconstruct && job.type() == IndexingJobType.INCREMENTAL) {
-                processIncremental(job, progress);
-            } else {
-                processFull(job, progress, reconstruct);
+            try (var heartbeat = progress.renewDuringAnalysis()) {
+                boolean reconstruct = job.requiresFullRefresh()
+                        || !analyzers.contextCollector().supportsIncremental()
+                        || analysisContexts.requiresReconstruction(job.repositoryId(), contextSignature);
+                if (!reconstruct && job.type() == IndexingJobType.INCREMENTAL) {
+                    processIncremental(job, progress);
+                } else {
+                    processFull(job, progress, reconstruct);
+                }
             }
+            progress.checkLease();
             if (progress.current().failedFiles() > 0) {
                 throw new IndexingFileFailureLimitException("incomplete analysis of changed files", null);
             }
             lifecycle.analysisCompleted(job, progress.current());
+        } catch (IndexingLeaseLostException lost) {
+            throw lost;
         } catch (IndexingCancelledException cancelled) {
             lifecycle.cancelled(job, progress.current());
         } catch (RuntimeException failure) {
@@ -180,29 +195,31 @@ public class SingleIndexingWorker {
                 new SourceDeliveryContext(null, null),
                 job.createdAt());
         var changeSet = changes.load(event);
-        jobs.updateCommitMetadata(
-                job.id(), job.claimToken(), changeSet.targetCommit().authoredAt(), changeSet.targetCommit().committedAt());
-
-        progress.start(changeSet.files().size());
-        List<IndexingFileInput> contextInputs = changeSet.files().stream()
-                .filter(changedFile -> changedFile.change().type() != SourceChangeType.DELETED)
-                .filter(changedFile -> fileFilter.accepts(changedFile.change().newPath()))
-                .filter(changedFile -> fileFilter.acceptsSize(changedFile.content()))
-                .map(changedFile -> input(job, changedFile.change().newPath(), changedFile.content()))
-                .sorted(Comparator.comparing(IndexingFileInput::path))
-                .toList();
-        Set<String> affectedPaths = new HashSet<>();
-        changeSet.files().forEach(changedFile -> {
-            affectedPaths.add(changedFile.change().oldPath());
-            affectedPaths.add(changedFile.change().newPath());
-        });
-        RepositoryContextCollector collector = analyzers.contextCollector();
-        for (IndexingFileInput file : contextInputs) {
-            if (collector.accepts(file.path())) {
-                collector.add(file);
-                progress.tick();
-            }
+        if (!changeSet.complete()) {
+            processFull(job, progress, true);
+            return;
         }
+        jobs.updateCommitMetadata(job.id(), job.claimToken(),
+                changeSet.targetCommit().authoredAt(), changeSet.targetCommit().committedAt());
+
+        progress.start(changeSet.changes().size());
+        Set<String> affectedPaths = new HashSet<>();
+        changeSet.changes().forEach(change -> {
+            affectedPaths.add(change.oldPath());
+            affectedPaths.add(change.newPath());
+        });
+        var destinations = changeSet.changes().stream().filter(SourceFileChange::requiresTargetContent)
+                .map(SourceFileChange::newPath).toList();
+        var changedFiles = new SnapshotFileReader(
+                SourceRepositorySnapshot.streamed(changeSet.targetCommit(), destinations, changeSet::content),
+                properties.snapshotContentCache().toBytes(), fileFilter::accepts);
+        reportUnknownScope(job, changedFiles.paths());
+        RepositoryContextCollector collector = analyzers.contextCollector();
+        changedFiles.readContextFiles(changedFiles.paths().stream().filter(collector::accepts).toList(),
+                properties.snapshotPrefetchWindow(), (path, content) -> {
+                    progress.tick();
+                    collectContext(job, collector, path, content);
+                });
         Set<String> supportingPaths = new HashSet<>();
         SnapshotFileReader companions = null;
         if (affectedPaths.stream().filter(fileFilter::accepts).anyMatch(collector::acceptsCompanion)) {
@@ -228,28 +245,33 @@ public class SingleIndexingWorker {
         context.snapshotNodesByFile().keySet().forEach(file -> supportingPaths.add(file.path()));
         List<String> toRefresh = companions == null ? List.of()
                 : companions.paths().stream().filter(supportingPaths::contains).toList();
+        Set<String> companionPaths = Set.copyOf(toRefresh);
         List<String> dependents = analysisContexts.dependents(job.repositoryId(), affectedPaths, context)
-                .stream().filter(fileFilter::accepts).filter(path -> !supportingPaths.contains(path) || toRefresh.isEmpty())
+                .stream().filter(fileFilter::accepts).filter(path -> !companionPaths.contains(path))
                 .sorted().toList();
         int additional = toRefresh.size() + dependents.size();
         if (additional != 0) {
             progress.advance(current -> current.additionalFiles(additional));
         }
 
-        for (var changedFile : changeSet.files()) {
-            var change = changedFile.change();
+        for (var change : changeSet.changes()) {
             try {
                 if (change.type() == SourceChangeType.DELETED) {
                     stageDelete(job, change.oldPath());
                     progress.advance(IndexingProgress::deleted);
-                } else if (!fileFilter.accepts(change.newPath()) || !fileFilter.acceptsSize(changedFile.content())) {
+                } else if (!fileFilter.accepts(change.newPath())) {
                     dropExcluded(job, progress, change.oldPath(), change.newPath());
                 } else {
+                    String content = changedFiles.content(change.newPath());
+                    if (!fileFilter.acceptsSize(content)) {
+                        dropExcluded(job, progress, change.oldPath(), change.newPath());
+                        continue;
+                    }
                     String pathToRemove = change.type() == SourceChangeType.RENAMED
                             ? change.oldPath()
                             : null;
                     boolean changed = processContent(
-                            job, input(job, change.newPath(), changedFile.content()), pathToRemove, context, false);
+                            job, input(job, change.newPath(), content), pathToRemove, context, false);
                     progress.advance(changed ? IndexingProgress::processed : IndexingProgress::skipped);
                 }
             } catch (RuntimeException failure) {
@@ -260,11 +282,9 @@ public class SingleIndexingWorker {
             analyzeSnapshotFiles(job, progress, companions, toRefresh, context, false);
         }
         if (!dependents.isEmpty()) {
-            var target = new SnapshotFileReader(snapshots.load(job.repository(), job.targetCommitSha()),
+            var target = new SnapshotFileReader(
+                    SourceRepositorySnapshot.streamed(changeSet.targetCommit(), dependents, changeSet::content),
                     0, fileFilter::accepts);
-            if (!new HashSet<>(target.paths()).containsAll(dependents)) {
-                throw new IllegalStateException("dependent paths missing from target snapshot");
-            }
             analyzeSnapshotFiles(job, progress, target, dependents, context, true);
         }
     }
@@ -287,6 +307,7 @@ public class SingleIndexingWorker {
         // Excluded paths are dropped from the listing, so anything indexed under an earlier
         // exclusion configuration is reconciled here as drift and removed.
         List<String> paths = snapshot.paths();
+        reportUnknownScope(job, paths);
         Set<String> snapshotPaths = new HashSet<>(paths);
         var obsolete = files.findActivePaths(job.repositoryId()).stream()
                 .filter(path -> !snapshotPaths.contains(path))
@@ -322,6 +343,15 @@ public class SingleIndexingWorker {
             } catch (RuntimeException failure) {
                 isolateFileFailure(job, progress, path, failure);
             }
+        }
+    }
+
+    private void reportUnknownScope(IndexingJob job, List<String> paths) {
+        long unknown = paths.stream().filter(path -> fileFilter.role(path) == SourceScopeClassifier.SourceRole.UNKNOWN)
+                .count();
+        if (unknown > 0) {
+            LOGGER.info("Indexing includes paths of uncertain source scope service={} job={} unknown={}",
+                    job.serviceId(), job.id(), unknown);
         }
     }
 
@@ -372,7 +402,7 @@ public class SingleIndexingWorker {
             IndexingJob job, IndexingProgressTracker progress, String path, RuntimeException failure) {
         // A cancellation reaches this method through the same per-file catch as a parser error, but
         // no file is at fault and the run is over: it has to pass through untouched.
-        if (failure instanceof IndexingCancelledException) {
+        if (failure instanceof IndexingCancelledException || failure instanceof IndexingLeaseLostException) {
             throw failure;
         }
         progress.advance(IndexingProgress::failed);

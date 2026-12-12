@@ -47,6 +47,38 @@ class RestClientGitHubClientTest {
     }
 
     @Test
+    void requiresTheExactMergeBaseAndFallsBackAtTheComparisonFileLimit() {
+        String response = """
+                {"merge_base_commit":{"sha":"%s"},"files":[%s]}
+                """;
+        String file = """
+                {"filename":"src/A.java","status":"modified"}
+                """;
+        String many = java.util.stream.IntStream.range(0, 300)
+                .mapToObj(index -> file.replace("A.java", "A" + index + ".java"))
+                .collect(java.util.stream.Collectors.joining(","));
+        for (String body : new String[] {response.formatted(BEFORE, file),
+                response.formatted(AFTER, file), response.formatted(BEFORE, many)}) {
+            server.expect(requestTo(containsString("/compare/" + BEFORE + "..." + AFTER)))
+                    .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+        }
+        assertThat(client.compareWithCoverage(ORDERS, BEFORE, AFTER).complete()).isTrue();
+        assertThat(client.compareWithCoverage(ORDERS, BEFORE, AFTER).complete()).isFalse();
+        assertThat(client.compareWithCoverage(ORDERS, BEFORE, AFTER).complete()).isFalse();
+        server.verify();
+    }
+
+    @Test
+    void refusesATreeWithoutExplicitCoverage() {
+        server.expect(requestTo(containsString("/git/trees/" + AFTER)))
+                .andRespond(withSuccess("""
+                        {"tree":[{"type":"blob","path":"A.java"}]}
+                        """, MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> client.listFiles(ORDERS, AFTER)).isInstanceOf(SourceClientException.class);
+        server.verify();
+    }
+
+    @Test
     void readsRepositoryBranchAndCommitMetadataForTheConfiguredOwnerAndRepository() {
         server.expect(requestTo(BASE_URL + "/repos/acme/orders"))
                 .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer external-api-token"))

@@ -30,6 +30,18 @@ public interface SourceRepositoryClient {
 
     List<SourceFileChange> compare(RepositoryCoordinates repository, String beforeSha, String afterSha);
 
+    /** Consumers can only use changes directly if the entire requested range is covered. */
+    record Comparison(List<SourceFileChange> changes, boolean complete) {
+        public Comparison {
+            changes = List.copyOf(changes);
+        }
+    }
+
+    default Comparison compareWithCoverage(RepositoryCoordinates repository, String beforeSha, String afterSha) {
+        return new Comparison(compare(repository, beforeSha, afterSha), false);
+    }
+
+    /** Return the complete pinned tree, or throw if enumeration cannot prove coverage. */
     List<String> listFiles(RepositoryCoordinates repository, String commitSha);
 
     String readFile(RepositoryCoordinates repository, String path, String commitSha);

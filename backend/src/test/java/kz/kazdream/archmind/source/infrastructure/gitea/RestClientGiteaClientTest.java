@@ -51,6 +51,46 @@ class RestClientGiteaClientTest {
     }
 
     @Test
+    void preservesUncertainRenameMetadataButRejectsAnUnverifiedBase() {
+        server.expect(requestTo(containsString("/compare/" + BEFORE + "..." + AFTER)))
+                .andRespond(withSuccess("""
+                        {"files":[{"status":"renamed","previous_filename":"A.java","filename":"src/test/java/A.java"}]}
+                        """, MediaType.APPLICATION_JSON));
+        var comparison = client.compareWithCoverage(ORDERS, BEFORE, AFTER);
+        assertThat(comparison.complete()).isFalse();
+        assertThat(comparison.changes()).containsExactly(
+                new SourceFileChange(SourceChangeType.RENAMED, "A.java", "src/test/java/A.java"));
+        server.verify();
+    }
+
+    @Test
+    void onlyAcceptsComparisonsThatAccountForTheEntireParentChain() {
+        String response = """
+                {"total_commits":%d,"commits":[{"sha":"%s","parents":[{"sha":"%s"}],
+                "files":[{"filename":"src/A.java","status":"modified"}]}]}
+                """;
+        for (String body : new String[] {response.formatted(1, AFTER, BEFORE),
+                response.formatted(2, AFTER, BEFORE), response.formatted(1, AFTER, MID)}) {
+            server.expect(requestTo(containsString("/compare/" + BEFORE + "..." + AFTER)))
+                    .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+        }
+        assertThat(client.compareWithCoverage(ORDERS, BEFORE, AFTER).complete()).isTrue();
+        assertThat(client.compareWithCoverage(ORDERS, BEFORE, AFTER).complete()).isFalse();
+        assertThat(client.compareWithCoverage(ORDERS, BEFORE, AFTER).complete()).isFalse();
+        server.verify();
+    }
+
+    @Test
+    void refusesAnEarlyFinalPageBeforeTheAdvertisedCount() {
+        server.expect(requestTo(containsString("/git/trees/" + AFTER)))
+                .andRespond(withSuccess("""
+                        {"tree":[{"type":"blob","path":"A.java"}],"truncated":false,"page":1,"total_count":2}
+                        """, MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> client.listFiles(ORDERS, AFTER)).isInstanceOf(SourceClientException.class);
+        server.verify();
+    }
+
+    @Test
     void readsRepositoryBranchAndCommitMetadataIncludingOffsetTimestamps() {
         server.expect(requestTo(BASE_URL + "/repos/acme/orders"))
                 .andExpect(header(HttpHeaders.AUTHORIZATION, "token external-gitea-token"))

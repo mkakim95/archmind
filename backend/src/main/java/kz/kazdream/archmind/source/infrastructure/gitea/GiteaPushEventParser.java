@@ -55,7 +55,7 @@ public class GiteaPushEventParser implements PushEventParser {
         validateCommitSha(before);
         validateCommitSha(after);
         return Optional.of(new ParsedPushEvent(
-                repositoryId, ref.substring("refs/heads/".length()), before, after));
+                repositoryId, ref.substring("refs/heads/".length()), before, after, root.path("forced").asBoolean(false)));
     }
 
     private JsonNode readTree(String payload) {

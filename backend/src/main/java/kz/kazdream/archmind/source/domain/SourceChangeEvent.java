@@ -12,7 +12,13 @@ public record SourceChangeEvent(
         String afterSha,
         String stableIdentity,
         SourceDeliveryContext delivery,
-        Instant receivedAt) {
+        Instant receivedAt,
+        boolean forced) {
+
+    public SourceChangeEvent(UUID serviceId, RepositoryCoordinates repository, String branch,
+            String beforeSha, String afterSha, String stableIdentity, SourceDeliveryContext delivery, Instant receivedAt) {
+        this(serviceId, repository, branch, beforeSha, afterSha, stableIdentity, delivery, receivedAt, false);
+    }
 
     public SourceChangeEvent {
         Objects.requireNonNull(serviceId, "serviceId must not be null");

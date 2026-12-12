@@ -3,6 +3,7 @@ package kz.kazdream.archmind.source.infrastructure.web;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import kz.kazdream.archmind.source.application.PushWebhookException;
+import kz.kazdream.archmind.source.application.port.out.SourceClientException;
 import kz.kazdream.archmind.source.infrastructure.gitea.GiteaWebhookController;
 import kz.kazdream.archmind.source.infrastructure.github.GitHubWebhookController;
 import kz.kazdream.archmind.source.infrastructure.gitlab.GitLabWebhookController;
@@ -29,6 +30,12 @@ public class WebhookExceptionHandler {
                 ? HttpStatus.SERVICE_UNAVAILABLE
                 : HttpStatus.UNAUTHORIZED;
         return response(status, exception.code(), exception.getMessage(), request);
+    }
+
+    @ExceptionHandler(SourceClientException.class)
+    ResponseEntity<WebhookError> sourceUnavailable(HttpServletRequest request) {
+        return response(HttpStatus.SERVICE_UNAVAILABLE, "SOURCE_BRANCH_UNAVAILABLE",
+                "Could not verify the current source branch", request);
     }
 
     @ExceptionHandler(PushWebhookException.class)

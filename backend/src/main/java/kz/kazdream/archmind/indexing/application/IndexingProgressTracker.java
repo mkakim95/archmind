@@ -4,6 +4,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 import kz.kazdream.archmind.indexing.application.port.out.IndexingJobRepository;
 import kz.kazdream.archmind.indexing.domain.IndexingProgress;
@@ -29,7 +32,8 @@ final class IndexingProgressTracker {
     private final Clock clock;
     private final Duration interval;
 
-    private IndexingProgress progress = IndexingProgress.started(0);
+    private volatile RuntimeException heartbeatFailure;
+    private volatile IndexingProgress progress = IndexingProgress.started(0);
     private Instant writtenAt;
 
     IndexingProgressTracker(
@@ -44,6 +48,26 @@ final class IndexingProgressTracker {
 
     IndexingProgress current() {
         return progress;
+    }
+
+    /** Provider pagination and individual file reads can outlast the lease without a progress tick. */
+    ScheduledExecutorService renewDuringAnalysis() {
+        var timer = Executors.newSingleThreadScheduledExecutor(
+                Thread.ofVirtual().name("indexing-heartbeat-" + jobId).factory());
+        timer.scheduleWithFixedDelay(() -> {
+            try {
+                tick();
+            } catch (RuntimeException failure) {
+                heartbeatFailure = failure;
+            }
+        }, interval.toNanos(), interval.toNanos(), TimeUnit.NANOSECONDS);
+        return timer;
+    }
+
+    void checkLease() {
+        if (heartbeatFailure != null) {
+            throw heartbeatFailure;
+        }
     }
 
     /** Publishes the discovered file count and opens a fresh throttling window. */
@@ -94,7 +118,8 @@ final class IndexingProgressTracker {
      * query and be handed to another worker while this one is still reading it. Ticking keeps the
      * lease honest during work that has nothing to report yet.
      */
-    void tick() {
+    synchronized void tick() {
+        checkLease();
         Instant now = clock.instant();
         if (!now.isBefore(writtenAt.plus(interval))) {
             write(now);
@@ -108,7 +133,8 @@ final class IndexingProgressTracker {
      * cancellation is noticed. A stop therefore takes effect within one throttling window, at a
      * file boundary, with the counters reached so far already written.
      */
-    private void write(Instant at) {
+    private synchronized void write(Instant at) {
+        checkLease();
         boolean cancelRequested = jobs.heartbeat(jobId, claimToken, progress, at);
         writtenAt = at;
         if (cancelRequested) {

@@ -17,6 +17,7 @@ import kz.kazdream.archmind.source.domain.SourceFileChange;
 import kz.kazdream.archmind.source.domain.SourceLinkFormats;
 import kz.kazdream.archmind.source.domain.SourceProject;
 import kz.kazdream.archmind.source.domain.SourceProvider;
+import kz.kazdream.archmind.source.infrastructure.GitTreeListing;
 import kz.kazdream.archmind.source.infrastructure.SourceProviderHttpExchange;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -26,6 +27,7 @@ import tools.jackson.databind.JsonNode;
 public final class RestClientGitLabClient implements SourceRepositoryClient {
 
     private static final int MAX_PAGES = 100;
+    private static final int PAGE_SIZE = 100;
 
     private final RestClient restClient;
     private final SourceProviderHttpExchange http;
@@ -116,8 +118,14 @@ public final class RestClientGitLabClient implements SourceRepositoryClient {
     @Override
     public List<SourceFileChange> compare(
             RepositoryCoordinates repository, String beforeSha, String afterSha) {
+        return compareWithCoverage(repository, beforeSha, afterSha).changes();
+    }
+
+    @Override
+    public Comparison compareWithCoverage(RepositoryCoordinates repository, String beforeSha, String afterSha) {
         long projectId = repository.requireProjectId();
         List<SourceFileChange> result = new ArrayList<>();
+        boolean complete = beforeSha != null;
         int page = 1;
         while (page <= MAX_PAGES) {
             final int currentPage = page;
@@ -132,7 +140,7 @@ public final class RestClientGitLabClient implements SourceRepositoryClient {
                                                     afterSha,
                                                     "diff")
                                             .queryParam("page", currentPage)
-                                            .queryParam("per_page", 100)
+                                            .queryParam("per_page", PAGE_SIZE)
                                             .build())
                                     .retrieve()
                                     .toEntity(JsonNode.class)
@@ -146,7 +154,7 @@ public final class RestClientGitLabClient implements SourceRepositoryClient {
                                             .queryParam("to", afterSha)
                                             .queryParam("straight", true)
                                             .queryParam("page", currentPage)
-                                            .queryParam("per_page", 100)
+                                            .queryParam("per_page", PAGE_SIZE)
                                             .build())
                                     .retrieve()
                                     .toEntity(JsonNode.class),
@@ -157,25 +165,27 @@ public final class RestClientGitLabClient implements SourceRepositoryClient {
             if (!diffs.isArray()) {
                 throw malformed("GitLab diff response is not an array", null);
             }
-            diffs.forEach(node -> result.add(mapChange(node)));
-
-            String nextPage = response.getHeaders().getFirst("X-Next-Page");
-            if (nextPage == null || nextPage.isBlank()) {
-                return List.copyOf(result);
+            // The straight comparison is a two-tree diff, including across a branch rewrite.
+            complete &= body.path("compare_timeout").isBoolean() && !body.path("compare_timeout").asBoolean()
+                    && !body.path("overflow").asBoolean(false) && !body.path("truncated").asBoolean(false);
+            for (JsonNode diff : diffs) {
+                complete &= !diff.path("too_large").asBoolean(false) && !diff.path("collapsed").asBoolean(false);
+                result.add(mapChange(diff));
             }
-            try {
-                page = Integer.parseInt(nextPage);
-            } catch (NumberFormatException exception) {
-                throw malformed("GitLab pagination response is invalid", exception);
+
+            switch (pagination(response, page, result.size(), diffs.size(), false)) {
+                case LAST -> { return new Comparison(result, complete); }
+                case INVALID -> { return new Comparison(result, false); }
+                case MORE -> page++;
             }
         }
-        throw malformed("GitLab pagination exceeded the safety limit", null);
+        return new Comparison(result, false);
     }
 
     @Override
     public List<String> listFiles(RepositoryCoordinates repository, String commitSha) {
         long projectId = repository.requireProjectId();
-        List<String> result = new ArrayList<>();
+        var listing = new GitTreeListing();
         int page = 1;
         while (page <= MAX_PAGES) {
             final int currentPage = page;
@@ -189,36 +199,48 @@ public final class RestClientGitLabClient implements SourceRepositoryClient {
                                     .queryParam("ref", commitSha)
                                     .queryParam("recursive", true)
                                     .queryParam("page", currentPage)
-                                    .queryParam("per_page", 100)
+                                    .queryParam("per_page", PAGE_SIZE)
                                     .build())
                             .retrieve()
                             .toEntity(JsonNode.class),
                     SourceFailureType.INVALID_REQUEST,
                     "enumerate GitLab repository tree");
             JsonNode body = requiredBody(response, "GitLab repository tree response is empty");
-            if (!body.isArray()) {
-                throw malformed("GitLab repository tree response is not an array", null);
-            }
-            for (JsonNode entry : body) {
-                if ("blob".equals(entry.path("type").asText())) {
-                    String path = entry.path("path").asText(null);
-                    if (path == null || path.isBlank()) {
-                        throw malformed("GitLab repository tree entry has no path", null);
-                    }
-                    result.add(path);
-                }
-            }
-            String nextPage = response.getHeaders().getFirst("X-Next-Page");
-            if (nextPage == null || nextPage.isBlank()) {
-                return List.copyOf(result);
-            }
-            try {
-                page = Integer.parseInt(nextPage);
-            } catch (NumberFormatException exception) {
-                throw malformed("GitLab pagination response is invalid", exception);
+            listing.addPage(body);
+            switch (pagination(response, page, listing.count(), body.size(), true)) {
+                case LAST -> { return listing.paths(); }
+                case INVALID -> throw malformed("GitLab tree pagination is incomplete", null);
+                case MORE -> page++;
             }
         }
         throw malformed("GitLab pagination exceeded the safety limit", null);
+    }
+
+    private enum Page { MORE, LAST, INVALID }
+
+    private static Page pagination(
+            ResponseEntity<JsonNode> response, int page, int seen, int size, boolean paginatedTree) {
+        var headers = response.getHeaders();
+        String next = headers.getFirst("X-Next-Page");
+        String count = headers.getFirst("X-Total");
+        String pages = headers.getFirst("X-Total-Pages");
+        String current = headers.getFirst("X-Page");
+        if (current != null && !Integer.toString(page).equals(current)) {
+            return Page.INVALID;
+        }
+        if (next != null && !next.isBlank()) {
+            return size > 0 && Integer.toString(page + 1).equals(next) ? Page.MORE : Page.INVALID;
+        }
+        if ((count != null && !Integer.toString(seen).equals(count))
+                || (pages != null && !Integer.toString(page).equals(pages) && !(seen == 0 && "0".equals(pages)))
+                || headers.getOrEmpty("Link").stream().anyMatch(link -> link.contains("rel=\"next\""))) {
+            return Page.INVALID;
+        }
+        // A full tree page without pagination metadata could have lost its continuation.
+        if (paginatedTree && next == null && count == null && pages == null && size >= PAGE_SIZE) {
+            return Page.INVALID;
+        }
+        return Page.LAST;
     }
 
     @Override

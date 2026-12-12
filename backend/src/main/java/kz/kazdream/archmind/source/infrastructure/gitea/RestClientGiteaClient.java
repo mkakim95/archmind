@@ -22,6 +22,7 @@ import kz.kazdream.archmind.source.domain.SourceFileChange;
 import kz.kazdream.archmind.source.domain.SourceLinkFormats;
 import kz.kazdream.archmind.source.domain.SourceProject;
 import kz.kazdream.archmind.source.domain.SourceProvider;
+import kz.kazdream.archmind.source.infrastructure.GitTreeListing;
 import kz.kazdream.archmind.source.infrastructure.SourceProviderHttpExchange;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
@@ -106,9 +107,14 @@ public final class RestClientGiteaClient implements SourceRepositoryClient {
     @Override
     public List<SourceFileChange> compare(
             RepositoryCoordinates repository, String beforeSha, String afterSha) {
+        return compareWithCoverage(repository, beforeSha, afterSha).changes();
+    }
+
+    @Override
+    public Comparison compareWithCoverage(RepositoryCoordinates repository, String beforeSha, String afterSha) {
         if (beforeSha == null) {
             JsonNode body = commitResponse(repository, afterSha);
-            return mapFileList(body.path("files"));
+            return new Comparison(mapFileList(body.path("files")), false);
         }
 
         RepositoryPath path = RepositoryPath.of(repository);
@@ -128,23 +134,55 @@ public final class RestClientGiteaClient implements SourceRepositoryClient {
 
         JsonNode files = body.path("files");
         if (!files.isMissingNode() && !files.isNull()) {
-            return mapFileList(files);
+            // The top-level variant gives no verified sequence of parents.
+            return new Comparison(mapFileList(files), false);
         }
 
         JsonNode commits = body.path("commits");
         if (commits.isMissingNode() || commits.isNull()) {
-            return List.of();
+            return new Comparison(List.of(), false);
         }
         if (!commits.isArray()) {
             throw malformed("Gitea compare response is not an array", null);
         }
-        return foldCommitChanges(commits, afterSha);
+        boolean complete = !body.path("truncated").asBoolean(false)
+                && body.path("total_commits").asInt(-1) == commits.size()
+                && coversRange(commits, beforeSha, afterSha);
+        return new Comparison(foldCommitChanges(commits, afterSha), complete);
+    }
+
+    /** Merge diffs and gaps cannot be reconstructed from a sequence of per-commit file lists. */
+    private static boolean coversRange(JsonNode commits, String beforeSha, String afterSha) {
+        boolean newestFirst = commits.size() > 1 && afterSha.equalsIgnoreCase(textOrNull(commits.get(0), "sha"));
+        String previous = beforeSha;
+        for (int index = 0; index < commits.size(); index++) {
+            JsonNode commit = commits.get(newestFirst ? commits.size() - 1 - index : index);
+            JsonNode parents = commit.path("parents");
+            JsonNode files = commit.path("files");
+            if (!parents.isArray() || parents.size() != 1
+                    || !previous.equalsIgnoreCase(textOrNull(parents.get(0), "sha"))
+                    || !files.isArray() || commit.path("truncated").asBoolean(false)) {
+                return false;
+            }
+            for (var file : files) {
+                // Only added/removed/modified can be folded independently by path.
+                if (!List.of("added", "modified", "removed", "deleted").contains(file.path("status").asText(""))) {
+                    return false;
+                }
+            }
+            previous = textOrNull(commit, "sha");
+            if (previous == null) {
+                return false;
+            }
+        }
+        return afterSha.equalsIgnoreCase(previous);
     }
 
     @Override
     public List<String> listFiles(RepositoryCoordinates repository, String commitSha) {
         RepositoryPath path = RepositoryPath.of(repository);
-        List<String> result = new ArrayList<>();
+        var listing = new GitTreeListing();
+        int total = -1;
         for (int page = 1; page <= MAX_PAGES; page++) {
             final int currentPage = page;
             JsonNode body = http.json(
@@ -160,24 +198,21 @@ public final class RestClientGiteaClient implements SourceRepositoryClient {
                     SourceFailureType.INVALID_REQUEST,
                     "enumerate Gitea repository tree");
             JsonNode tree = body.path("tree");
-            if (!tree.isArray()) {
-                throw malformed("Gitea repository tree response is not an array", null);
+            int count = body.path("total_count").asInt(-1);
+            if (!body.path("truncated").isBoolean() || body.path("page").asInt(-1) != page
+                    || count < 0 || (page > 1 && total != count)) {
+                throw malformed("Gitea tree pagination is incomplete", null);
             }
-            for (JsonNode entry : tree) {
-                if ("blob".equals(entry.path("type").asText())) {
-                    String filePath = textOrNull(entry, "path");
-                    if (filePath == null) {
-                        throw malformed("Gitea repository tree entry has no path", null);
-                    }
-                    result.add(filePath);
+            total = count;
+            listing.addPage(tree);
+            if (!body.path("truncated").asBoolean()) {
+                if (listing.count() != total) {
+                    throw malformed("Gitea tree count does not match the listing", null);
                 }
+                return listing.paths();
             }
-            boolean truncated = body.path("truncated").asBoolean(false);
-            if (!truncated) {
-                return List.copyOf(result);
-            }
-            if (tree.isEmpty()) {
-                throw malformed("Gitea repository tree response was truncated without entries", null);
+            if (tree.isEmpty() || listing.count() >= total) {
+                throw malformed("Gitea tree pagination made no progress", null);
             }
         }
         throw malformed("Gitea repository tree pagination exceeded the safety limit", null);

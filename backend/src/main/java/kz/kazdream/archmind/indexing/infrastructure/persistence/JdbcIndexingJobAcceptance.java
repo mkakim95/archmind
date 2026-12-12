@@ -59,11 +59,11 @@ final class JdbcIndexingJobAcceptance {
                 .orElseThrow(() -> new IllegalStateException(
                         "active catalog source no longer matches indexing request"));
 
-        boolean freshFullRequest = request.type() != IndexingJobType.FULL
-                || request.trigger() == IndexingTrigger.MANUAL
-                        && (Objects.equals(identity.headCommitSha(), request.expectedBranchHeadSha())
-                                || Objects.equals(identity.headCommitSha(), request.targetCommitSha()))
-                || request.trigger() == IndexingTrigger.WEBHOOK && identity.headCommitSha() == null;
+        boolean full = request.type() == IndexingJobType.FULL;
+        boolean manual = request.trigger() == IndexingTrigger.MANUAL;
+        boolean freshFullRequest = !full
+                || Objects.equals(identity.headCommitSha(), request.expectedBranchHeadSha())
+                || manual && Objects.equals(identity.headCommitSha(), request.targetCommitSha());
 
         UUID commitId = UUID.randomUUID();
         commitId = jdbc.sql("""
@@ -111,9 +111,8 @@ final class JdbcIndexingJobAcceptance {
 
         String idempotencyKey = IndexingJob.idempotencyKey(
                 identity.repositoryId(), identity.branchId(), request.targetCommitSha());
-        boolean manual = request.type() == IndexingJobType.FULL && request.trigger() == IndexingTrigger.MANUAL;
         boolean forceRefresh = false;
-        if (manual) {
+        if (full) {
             // Older installations could retain both job types with distinct keys at one SHA.
             // Prefer the existing FULL row, even when the canonical key belongs to INCREMENTAL.
             idempotencyKey = jdbc.sql("""
@@ -165,12 +164,15 @@ final class JdbcIndexingJobAcceptance {
             return new Acceptance(job, false);
         }
 
+        if (full && !manual) {
+            supersession.supersedeDivergentJobs(identity.branchId(), indexedCommitId, acceptedAt);
+        }
         int requeued = 0;
-        if (inserted == 0 && manual) {
+        if (inserted == 0 && full) {
             requeued = jdbc.sql("""
                             UPDATE indexing_job
                             SET job_type = 'FULL',
-                                trigger_type = 'MANUAL',
+                                trigger_type = :trigger,
                                 status = 'ACCEPTED',
                                 before_commit_sha = :expectedBranchHeadSha,
                                 claim_at = NULL,
@@ -194,15 +196,17 @@ final class JdbcIndexingJobAcceptance {
                                 updated_at = :at
                             WHERE idempotency_key = :idempotencyKey
                               AND (
-                                  status IN (
-                                      'COMPLETED', 'RETRYABLE', 'FAILED', 'SUPERSEDED', 'CANCELLED'
-                                  )
+                                  status IN ('COMPLETED', 'SUPERSEDED')
+                                  OR (status IN ('RETRYABLE', 'FAILED', 'CANCELLED')
+                                      AND (:manual OR before_commit_sha IS DISTINCT FROM :expectedBranchHeadSha))
                                   OR (status = 'ACCEPTED' AND (job_type = 'INCREMENTAL'
                                       OR (:forceRefresh AND last_error IS DISTINCT FROM :reason)))
                               )
                             """)
                     .param("at", databaseTime(acceptedAt))
                     .param("reason", reason, Types.VARCHAR)
+                    .param("manual", manual)
+                    .param("trigger", request.trigger().name())
                     .param("forceRefresh", forceRefresh)
                     .param("expectedBranchHeadSha", request.expectedBranchHeadSha(), Types.VARCHAR)
                     .param("idempotencyKey", idempotencyKey)

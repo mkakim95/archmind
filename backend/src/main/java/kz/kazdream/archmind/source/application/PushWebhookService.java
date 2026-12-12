@@ -103,7 +103,8 @@ public class PushWebhookService implements PushWebhookUseCase {
                     push.afterSha(),
                     identity,
                     delivery,
-                    clock.instant());
+                    clock.instant(),
+                    push.forced());
             eventSink.accept(event);
             LOGGER.info(
                     "Accepted {} push project={} branch={} before={} after={}",

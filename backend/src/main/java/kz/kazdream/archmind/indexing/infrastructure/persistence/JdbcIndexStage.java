@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import kz.kazdream.archmind.indexing.application.IndexingCancelledException;
+import kz.kazdream.archmind.indexing.application.IndexingLeaseLostException;
 import kz.kazdream.archmind.indexing.domain.IndexingJob;
 import kz.kazdream.archmind.indexing.application.port.out.IndexStage;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -72,7 +73,7 @@ public class JdbcIndexStage implements IndexStage {
                   AND indexed_commit_id = :commit AND heartbeat_at + lease_duration > clock_timestamp()
                 FOR UPDATE
                 """).param("id", job.id()).param("token", job.claimToken()).param("commit", job.indexedCommitId())
-                .query(Boolean.class).optional().orElseThrow(() -> new IllegalStateException("lost indexing lease"));
+                .query(Boolean.class).optional().orElseThrow(() -> new IndexingLeaseLostException(job.id()));
         if (cancelled) {
             throw new IndexingCancelledException("cancelled before publication");
         }

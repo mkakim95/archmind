@@ -47,6 +47,58 @@ class RestClientGitLabClientTest {
     }
 
     @Test
+    void refusesSilentlyMissingTreePagesAndMalformedTreeEntries() {
+        server.expect(requestTo(containsString("/repository/tree")))
+                .andRespond(withSuccess("""
+                        [{"type":"blob","path":"A.java"}]
+                        """, MediaType.APPLICATION_JSON).header("X-Total-Pages", "2"));
+        server.expect(requestTo(containsString("/repository/tree")))
+                .andRespond(withSuccess("""
+                        [{"path":"A.java"}]
+                        """, MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> client.listFiles(ORDERS, AFTER)).isInstanceOf(SourceClientException.class);
+        assertThatThrownBy(() -> client.listFiles(ORDERS, AFTER)).isInstanceOf(SourceClientException.class);
+        server.verify();
+    }
+
+    @Test
+    void repeatedComparePageRequiresSnapshotInsteadOfLooping() {
+        server.expect(requestTo(containsString("/repository/compare")))
+                .andRespond(withSuccess("""
+                        {"compare_timeout":false,"diffs":[{"old_path":"A","new_path":"A"}]}
+                        """, MediaType.APPLICATION_JSON).header("X-Next-Page", "1"));
+        assertThat(client.compareWithCoverage(ORDERS, BEFORE, AFTER).complete()).isFalse();
+        server.verify();
+    }
+
+    @Test
+    void marksTimedOutAndTruncatedStraightComparisonsIncomplete() {
+        String response = """
+                {"compare_timeout":%s,"diffs":[{"old_path":"src/A.java","new_path":"src/A.java","too_large":%s}]}
+                """;
+        for (String body : new String[] {response.formatted(false, false),
+                response.formatted(true, false), response.formatted(false, true)}) {
+            server.expect(requestTo(containsString("/repository/compare")))
+                    .andExpect(queryParam("straight", "true"))
+                    .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+        }
+        assertThat(client.compareWithCoverage(ORDERS, BEFORE, AFTER).complete()).isTrue();
+        assertThat(client.compareWithCoverage(ORDERS, BEFORE, AFTER).complete()).isFalse();
+        assertThat(client.compareWithCoverage(ORDERS, BEFORE, AFTER).complete()).isFalse();
+        server.verify();
+    }
+
+    @Test
+    void refusesGapsInTreePagination() {
+        server.expect(requestTo(containsString("/repository/tree")))
+                .andRespond(withSuccess("""
+                        [{"type":"blob","path":"A.java"}]
+                        """, MediaType.APPLICATION_JSON).header("X-Next-Page", "3"));
+        assertThatThrownBy(() -> client.listFiles(ORDERS, AFTER)).isInstanceOf(SourceClientException.class);
+        server.verify();
+    }
+
+    @Test
     void readsProjectBranchAndCommitMetadataWithTheConfiguredToken() {
         server.expect(requestTo(BASE_URL + "/projects/team%2Forders"))
                 .andExpect(header("PRIVATE-TOKEN", "external-api-token"))

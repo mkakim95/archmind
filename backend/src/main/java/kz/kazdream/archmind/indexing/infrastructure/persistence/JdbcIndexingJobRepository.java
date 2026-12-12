@@ -41,6 +41,17 @@ public class JdbcIndexingJobRepository implements IndexingJobRepository {
     }
 
     @Override
+    public BranchPosition observeBranch(UUID serviceId, String eventTarget) {
+        return jobs.observeBranch(serviceId, eventTarget);
+    }
+
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public boolean lockIfCurrent(UUID serviceId, BranchPosition observed) {
+        return jobs.lockIfCurrent(serviceId, observed);
+    }
+
+    @Override
     @Transactional
     public Acceptance accept(IndexingJobRequest request, Instant acceptedAt) {
         return acceptance.accept(request, acceptedAt);

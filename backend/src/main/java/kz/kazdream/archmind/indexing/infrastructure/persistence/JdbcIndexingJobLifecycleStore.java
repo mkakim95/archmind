@@ -7,6 +7,7 @@ import java.sql.Types;
 import java.time.Instant;
 import java.util.UUID;
 import kz.kazdream.archmind.indexing.application.IndexingCancelledException;
+import kz.kazdream.archmind.indexing.application.IndexingLeaseLostException;
 import kz.kazdream.archmind.indexing.domain.IndexingCancellation;
 import kz.kazdream.archmind.indexing.domain.IndexingFailure;
 import kz.kazdream.archmind.indexing.domain.IndexingJobStatus;
@@ -84,7 +85,7 @@ final class JdbcIndexingJobLifecycleStore {
                 .param("jobId", jobId)
                 .query(Boolean.class)
                 .optional();
-        requireOne(cancelRequested.isPresent() ? 1 : 0, jobId, "heartbeat");
+        requireOne(cancelRequested.isPresent() ? 1 : 0, jobId);
         return cancelRequested.orElse(false);
     }
 
@@ -125,7 +126,7 @@ final class JdbcIndexingJobLifecycleStore {
                 .param("token", claimToken)
                 .param("jobId", jobId)
                 .update();
-        requireOne(updated, jobId, "cancel");
+        requireOne(updated, jobId);
         retireIndexedCommit(jobId, transitionedAt);
     }
 
@@ -236,7 +237,7 @@ final class JdbcIndexingJobLifecycleStore {
                 .param("token", claimToken)
                 .param("jobId", jobId)
                 .update();
-        requireOne(updated, jobId, "complete");
+        requireOne(updated, jobId);
         updateIndexedCommit(jobId, "SUCCEEDED", transitionedAt, null, transitionedAt);
     }
 
@@ -289,7 +290,7 @@ final class JdbcIndexingJobLifecycleStore {
                 .param("token", claimToken)
                 .param("jobId", jobId)
                 .update();
-        requireOne(updated, jobId, status.name().toLowerCase());
+        requireOne(updated, jobId);
     }
 
     private void updateIndexedCommit(
@@ -316,13 +317,13 @@ final class JdbcIndexingJobLifecycleStore {
                 .param("jobId", jobId)
                 .update();
         if ("SUCCEEDED".equals(status)) {
-            requireOne(updated, jobId, "indexed commit transition");
+            requireOne(updated, jobId);
         }
     }
 
-    private static void requireOne(int updated, UUID jobId, String operation) {
+    private static void requireOne(int updated, UUID jobId) {
         if (updated != 1) {
-            throw new IllegalStateException("cannot " + operation + " indexing job " + jobId);
+            throw new IndexingLeaseLostException(jobId);
         }
     }
 }

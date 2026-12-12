@@ -226,10 +226,10 @@ state. The cadence starts at two seconds and relaxes as a run goes on, pauses
 while the browser tab is hidden, and backs off while the backend is unreachable.
 A run reports its two passes — the repository-wide context read and the analysis
 of each file — as a labelled progress bar with an estimate of the time left, on
-both the catalog card and the service page. A queued or running job can be
-stopped from the service page: a queued one stops at once, a running one stops
-at its next file boundary and keeps whatever it had already indexed, with its
-commit retired rather than advanced to the branch frontier.
+both the catalog card and the service page. Stop queued or running work from
+the service page. Queued jobs stop immediately. A running worker checks for
+cancellation at file boundaries. Cancellation discards the attempt's staged
+changes and leaves the previous publication available.
 Mermaid runs in strict mode and rendered SVG is
 checked for executable content before insertion; a diagram failure does not
 hide the textual answer or its evidence.
@@ -519,7 +519,9 @@ Repository URLs and branch refs are normalized on write. Service names are
 unique, and so is each `(provider, providerProjectId)` pair. Catalog edits cannot
 set indexing results, including detected repository technology. The indexing
 module uses the in-process `CatalogIndexingStatusPort`, and only a successful
-status update advances `lastIndexedCommit`. During indexing ArchMind selects
+publication advances `lastIndexedCommit`. The status API reports the published
+`lastIndexingStatus` separately from `latestAttemptStatus` and
+`latestAttemptCommit`. During indexing ArchMind selects
 the dominant language and framework from repository evidence, records an exact
 framework version when it can be determined safely, and may record the dominant
 build tool. Unknown properties are omitted rather than guessed. Provider,
@@ -680,17 +682,21 @@ response and do not start work. Deliveries that carry nothing to index — a
 GitHub/Gitea `ping`, a tag push, a branch deletion — are acknowledged as `IGNORED`
 with reason `NO_INDEXABLE_CHANGE`.
 
-An accepted response includes a stable identity composed from provider, project,
-normalized branch, and target commit. The indexing event sink persists this as
-the idempotency key, so duplicate deliveries resolve to the same durable job.
+An accepted response identifies the delivered event by provider, project,
+branch and target commit. Before admitting work, ArchMind checks the provider
+head outside the database transaction. A duplicate for the published or
+already queued head adds no work. A late delivery can reconcile a missed push
+at a newer head. A gap or reported force push schedules a pinned full pass,
+even when the branch returns to an earlier commit. If the provider head cannot
+be verified, the webhook returns HTTP 503. Redeliver the event or request a
+manual reindex after connectivity returns.
 
 Each provider client uses bounded connection/read timeouts and classifies missing
 resources, denied access, rate limiting, transient failures, and malformed
 responses. Diff entries retain `ADDED`, `MODIFIED`, `DELETED`, and `RENAMED`
-semantics. Target content is always read at the event's target commit and is
-never requested for deleted files. Evidence links use the registered project
-URL plus an immutable commit SHA and the provider's own blob and line-anchor
-syntax.
+semantics. Target reads use the job's pinned commit and skip deleted files.
+Evidence links use the registered project URL plus an immutable commit SHA
+and the provider's own blob and line-anchor syntax.
 
 In GitLab, open the project webhook settings, use the externally reachable
 ArchMind URL ending in `/archmind/api/gitlab/webhooks/push`, copy the exact value of
@@ -711,20 +717,29 @@ deliveries, so use manual reindexing there.
 
 ## Incremental indexing
 
-One in-process worker claims at most one durable job at a time. Webhook jobs
-load only the commit diff; manual jobs enumerate the configured branch once at
-its pinned head and reconcile drift. Added and modified content is skipped when
-both its SHA-256 hash and composite analyzer version are unchanged. Deleted and
-renamed paths retire their provenance, remove obsolete chunks and embedding
-records, and retain shared facts that still have active evidence elsewhere.
+One in-process worker claims at most one durable job at a time. An incremental
+job uses a comparison only when the published predecessor and the entire file
+delta are verified. A missing base, incomplete pagination, truncation or
+uncertain analysis inputs trigger a full pass at the same target SHA. Manual
+reindexing pins the provider's current branch head and reconciles missing
+webhooks and branch rewrites.
 
-A manual job never holds the repository in memory. It streams the pinned
-snapshot twice — once to collect the repository-wide analysis context from the
-paths an analyzer asks for, once to analyze and store every file — and keeps one
-file on the heap at a time, so peak memory follows the largest file rather than
-repository size. `ARCHMIND_INDEXING_SNAPSHOT_CONTENT_CACHE` (default `16MB`)
-bounds the file text carried between the two passes so the second one does not
-read it from the provider again; `0` disables it.
+The [GitHub adapter](https://docs.github.com/en/rest/commits/commits#compare-two-commits)
+requires the requested merge base and falls back at the 300-file comparison
+limit. The [GitLab adapter](https://docs.gitlab.com/api/repositories/#compare-branches-tags-or-commits)
+requests a direct comparison and checks for timeout, overflow and omitted
+diffs. The [Gitea adapter](https://github.com/go-gitea/gitea/blob/main/routers/api/v1/repo/compare.go)
+requires a continuous chain of single-parent commits with file lists.
+If a provider cannot supply a complete pinned tree, the attempt fails before
+any missing paths can be retired.
+
+A full pass streams the pinned snapshot twice. First it collects context from
+paths requested by analyzers. Then it processes eligible files. The prefetch
+window bounds concurrent reads. `ARCHMIND_INDEXING_SNAPSHOT_CONTENT_CACHE`
+(default `16MB`) caps text retained between passes. Set it to `0` to disable
+the cache. Changes to shared inputs may require reading unchanged consumers
+again at the target SHA. A successful publication retires obsolete paths,
+chunks and vectors and keeps facts supported by other active evidence.
 
 ### Excluding files from the index
 
@@ -736,34 +751,48 @@ embeddings and pushes real code out of a top-k semantic search.
 `archmind.indexing.exclusions` decides what is kept out. Path rules —
 `ARCHMIND_INDEXING_EXCLUDED_PATH_PATTERNS` (Ant-style globs, case sensitive) and
 `ARCHMIND_INDEXING_EXCLUDED_EXTENSIONS` (suffixes, case insensitive) — are
-applied to the file listing of a commit before any content is read, so an
-excluded file is never downloaded, chunked, embedded, or stored.
-`ARCHMIND_INDEXING_MAX_FILE_SIZE` (default `512KB`, `0` disables) needs the file
-text, so it saves the analysis and the embedding but not the download. Each list
-is replaced as a whole by its environment variable, given as comma-separated
-values.
+applied before requesting file bodies. ArchMind skips the content request,
+analysis, chunking and storage for excluded paths. Providers may include
+patches in their comparison responses. The indexer consumes only the change
+metadata. `ARCHMIND_INDEXING_MAX_FILE_SIZE` (default `512KB`, `0` disables)
+requires file text, so it applies after download. Each comma-separated
+environment variable replaces the entire corresponding list.
 
-The shipped defaults in `application.yml` are conventions, not knowledge about
-any particular repository: a repository that keeps sources under a path such as
-`build/` or `gen/` should replace them. Widening the rules is applied on the
-next index — anything indexed under an earlier configuration is reconciled away
-as drift by a full index, and by its next change for an incremental one. A
-webhook job still downloads a changed file before excluding it, because the
-provider reports a diff rather than a filtered one; the analysis, storage, and
-embedding are skipped either way. Every excluded file is counted in the job's
-`excludedFiles`, next to `totalFiles` rather than inside it, so an index far
-smaller than its repository can be explained without reading a log.
+Both incremental and full jobs classify paths before requesting individual
+file bodies. `TEST`, `EXAMPLE` and `GENERATED` files contribute no context,
+facts or chunks. The Java adapter recognizes conventional Maven and Gradle
+source sets, including test resources. A class named `Test` under
+`src/main/java` is production code. Unrecognized layouts stay eligible as
+`UNKNOWN`. The job log reports uncertain coverage for these paths.
 
-A full index reads repository-wide analysis context before it analyzes anything.
-That pass moves no file counter, so the job publishes it as `contextTotalFiles`
-and `contextReadFiles`: a run that spends minutes there is visibly working
-instead of appearing stuck at zero.
+Operators can set ordered, repository-relative Ant globs under
+`archmind.indexing.exclusions.scope-overrides`. The first match sets the
+role. Explicit path, extension and size exclusions still apply. Run a full
+reindex after changing policy to reconcile previously indexed files.
 
-After successful analysis, the indexer completes the job and advances the
-branch in one transaction. A current publication updates the catalog commit
-and requests architecture reconciliation. Structured and lexical queries
-can use the published evidence while the embedding worker processes
-`PENDING` chunks independently. Semantic retrieval uses only `READY` vectors
+Example configuration for custom source roots
+
+```yaml
+archmind:
+  indexing:
+    exclusions:
+      scope-overrides:
+        - pattern: "modules/**/checks/**"
+          role: TEST
+        - pattern: "modules/**/runtime/**"
+          role: PRODUCTION
+```
+
+A full index reports `excludedFiles` separately from `totalFiles`.
+The `contextTotalFiles` and `contextReadFiles` counters show progress
+during the first pass before file analysis begins.
+
+The worker stages replacements and deletions under a fresh lease token for
+each attempt. After successful analysis it applies the staged changes, updates
+the catalog, completes the job and requests architecture reconciliation in
+one transaction. A same-SHA refresh also requires a fresh projection.
+Structured and lexical queries can use the published evidence while the
+embedding worker processes `PENDING` chunks independently. Semantic retrieval uses only `READY` vectors
 for the approved model with the current content hash. Unchanged files keep
 their original commit and source ranges. Replacing a file retires its old
 chunks and rejects late vectors for them.
@@ -792,16 +821,14 @@ idempotently. Work is serialized at the branch's last successful frontier, so
 a delayed retry cannot overwrite a newer commit. A manual full index reconciles
 the current branch head and supersedes obsolete queued work.
 
-A single file that fails permanently — unusual syntax, content an analyzer
-cannot make sense of — is counted in `failedFiles` and the run continues with the
-rest of the repository, so one awkward file never cancels a whole index. A
-provider or database failure is not the file's own and still abandons the run for
-its bounded retry. `archmind.indexing.file-failure-tolerance` sets when a run
-gives up instead: it aborts once permanent file failures exceed both
-`ARCHMIND_INDEXING_MIN_FAILED_FILES` (default `5`) and
-`ARCHMIND_INDEXING_MAX_FAILED_FILE_RATIO` of the discovered files (default
-`0.1`), and reports `INDEXING_FILE_FAILURE_LIMIT` without a further attempt,
-since repeating deterministic analyzer failures would not change the outcome.
+A failed required context parse or changed file makes the attempt incomplete.
+The worker records diagnostics and keeps the previous publication intact.
+An unsupported file or a valid analysis with zero facts can still succeed.
+The `archmind.indexing.file-failure-tolerance` thresholds control how long to
+collect diagnostics. Crossing both `ARCHMIND_INDEXING_MIN_FAILED_FILES`
+(default `5`) and `ARCHMIND_INDEXING_MAX_FAILED_FILE_RATIO` (default `0.1`)
+stops analysis early with `INDEXING_FILE_FAILURE_LIMIT`. Even one permanent
+failure below those limits prevents publication.
 
 - `RETRYABLE` means the source or database failure was transient; restore
   connectivity and leave the job intact for its bounded retry.
@@ -820,9 +847,9 @@ since repeating deterministic analyzer failures would not change the outcome.
   session and an active service. Before granting company access, enforce
   the service maintainer permission on this operation as part of plan C.
 - During upgrade, stop old writers before starting the new version. Legacy
-  `EMBEDDING_PENDING` jobs receive `LEGACY_REINDEX_REQUIRED`. If a later
-  successful publication cannot be verified, ArchMind hides the uncertain
-  index and schedules a full rebuild at the provider's branch head. Source
+  partial or failed attempts may have modified live files. ArchMind hides
+  uncertain publications and requires a full rebuild before serving them.
+  A `LEGACY_REINDEX_REQUIRED` recovery uses the provider's branch head. Source
   lookup retries survive a restart. After a cancelled or terminally failed
   rebuild, request a manual full index.
 - During a PostgreSQL outage, restore the same persistent database and restart

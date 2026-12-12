@@ -51,7 +51,7 @@ public class GitLabPushEventParser implements PushEventParser {
             return Optional.empty();
         }
         return Optional.of(new ParsedPushEvent(
-                projectId, ref.substring("refs/heads/".length()), before, after));
+                projectId, ref.substring("refs/heads/".length()), before, after, root.path("forced").asBoolean(false)));
     }
 
     private JsonNode readTree(String payload) {

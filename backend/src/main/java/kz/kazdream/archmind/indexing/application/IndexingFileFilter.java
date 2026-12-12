@@ -4,7 +4,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import kz.kazdream.archmind.indexing.application.port.out.SourceScopeClassifier;
+import kz.kazdream.archmind.indexing.application.port.out.SourceScopeClassifier.SourceRole;
+import kz.kazdream.archmind.indexing.domain.analysis.ContentDigest;
 import kz.kazdream.archmind.indexing.infrastructure.IndexingProperties;
+import kz.kazdream.archmind.indexing.infrastructure.IndexingProperties.ScopeOverride;
 import org.springframework.util.AntPathMatcher;
 
 /**
@@ -29,13 +33,31 @@ final class IndexingFileFilter {
     private final Set<String> extensions;
     private final long maxCharacters;
 
-    private IndexingFileFilter(List<String> pathPatterns, Set<String> extensions, long maxCharacters) {
+    private final List<ScopeOverride> overrides;
+    private final List<SourceScopeClassifier> classifiers;
+    private final String signature;
+
+    private IndexingFileFilter(List<String> pathPatterns, Set<String> extensions, long maxCharacters,
+            List<ScopeOverride> overrides, List<SourceScopeClassifier> classifiers) {
+        this.overrides = overrides;
+        this.classifiers = List.copyOf(classifiers);
+        var policy = new StringBuilder("scope:1;limit=").append(maxCharacters);
+        pathPatterns.stream().sorted().forEach(pattern -> append(policy, "path", pattern));
+        extensions.stream().sorted().forEach(extension -> append(policy, "ext", extension));
+        overrides.forEach(rule -> append(policy, rule.role().name(), rule.pattern()));
+        classifiers.forEach(classifier -> append(policy, "adapter", classifier.policyVersion()));
+        this.signature = ContentDigest.sha256(policy.toString());
         this.pathPatterns = pathPatterns;
         this.extensions = extensions;
         this.maxCharacters = maxCharacters;
     }
 
     static IndexingFileFilter from(IndexingProperties.Exclusions exclusions) {
+        return from(exclusions, List.of());
+    }
+
+    static IndexingFileFilter from(
+            IndexingProperties.Exclusions exclusions, List<SourceScopeClassifier> classifiers) {
         Set<String> extensions = new LinkedHashSet<>();
         for (String extension : exclusions.extensions()) {
             String normalized = extension.strip().toLowerCase(Locale.ROOT);
@@ -51,7 +73,35 @@ final class IndexingFileFilter {
         return new IndexingFileFilter(
                 patterns,
                 extensions,
-                exclusions.limitsFileSize() ? exclusions.maxFileSize().toBytes() : 0);
+                exclusions.limitsFileSize() ? exclusions.maxFileSize().toBytes() : 0,
+                exclusions.scopeOverrides(),
+                classifiers);
+    }
+
+    private static void append(StringBuilder policy, String tag, String value) {
+        policy.append(';').append(tag).append(':').append(value.length()).append(':').append(value);
+    }
+
+    String signature() {
+        return signature;
+    }
+
+    SourceRole role(String path) {
+        for (var override : overrides) {
+            if (MATCHER.match(override.pattern(), path)) {
+                return override.role();
+            }
+        }
+        SourceRole result = SourceRole.UNKNOWN;
+        for (var classifier : classifiers) {
+            SourceRole role = classifier.classify(path);
+            if (role == SourceRole.PRODUCTION) {
+                result = role;
+            } else if (role != SourceRole.UNKNOWN) {
+                return role;
+            }
+        }
+        return result;
     }
 
     /** Whether a path may be read from the provider and indexed. */
@@ -67,7 +117,10 @@ final class IndexingFileFilter {
                 return false;
             }
         }
-        return true;
+        return switch (role(path)) {
+            case PRODUCTION, UNKNOWN -> true;
+            case TEST, GENERATED, EXAMPLE -> false;
+        };
     }
 
     /**

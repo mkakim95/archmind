@@ -20,6 +20,8 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import kz.kazdream.archmind.source.application.PushWebhookResult;
 import kz.kazdream.archmind.source.application.port.in.PushWebhookUseCase;
+import kz.kazdream.archmind.source.application.port.out.SourceClientException;
+import kz.kazdream.archmind.source.application.port.out.SourceFailureType;
 import kz.kazdream.archmind.source.domain.SourceDeliveryContext;
 import kz.kazdream.archmind.source.domain.SourceProvider;
 import kz.kazdream.archmind.source.infrastructure.web.WebhookExceptionHandler;
@@ -49,6 +51,21 @@ class GitHubWebhookControllerTest {
                         new GitHubWebhookSignatureVerifier(properties(WEBHOOK_SECRET)), webhook))
                 .setControllerAdvice(new WebhookExceptionHandler())
                 .build();
+    }
+
+    @Test
+    void reportsUnavailableProviderHeadWithoutExposingProviderMessages() throws Exception {
+        when(webhook.receive(eq(SourceProvider.GITHUB), eq("push"), any(), eq(PAYLOAD)))
+                .thenThrow(new SourceClientException(SourceFailureType.RATE_LIMITED, "provider details"));
+
+        mvc.perform(post("/api/github/webhooks/push")
+                        .header("X-Hub-Signature-256", signature(PAYLOAD))
+                        .header("X-GitHub-Event", "push")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(PAYLOAD))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("provider details"))));
     }
 
     @Test

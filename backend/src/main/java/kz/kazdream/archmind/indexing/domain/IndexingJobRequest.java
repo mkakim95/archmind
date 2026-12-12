@@ -37,11 +37,11 @@ public record IndexingJobRequest(
     }
 
     /**
-     * For a manual full reindex, the predecessor is the branch frontier observed
+     * For a full reindex, the predecessor is the branch frontier observed
      * before the remote HEAD lookup. It fences a delayed request from newer work.
      */
     public String expectedBranchHeadSha() {
-        return type == IndexingJobType.FULL && trigger == IndexingTrigger.MANUAL
+        return type == IndexingJobType.FULL
                 ? beforeCommitSha
                 : null;
     }

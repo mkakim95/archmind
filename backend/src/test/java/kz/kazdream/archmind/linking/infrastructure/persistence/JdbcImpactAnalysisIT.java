@@ -91,9 +91,8 @@ class JdbcImpactAnalysisIT {
                 var scope = Set.of(source.serviceId(), consumer.serviceId());
                 var properties = new SpringConfigurationFileAnalyzer();
                 var config = input(consumer, "application.properties", CONFIG);
-                var collector = properties.contextCollector();
-                collector.add(config);
-                var context = collector.build();
+                var pipeline = new AnalyzerPipeline(List.of(properties, new JavaEventDataFileAnalyzer()));
+                var context = pipeline.prepareContext(List.of(config));
                 write(files, consumer, config, properties, context);
                 write(files, consumer, input(consumer, "src/Handler.java", HANDLER), new JavaEventDataFileAnalyzer(), context);
                 write(files, source, input(source, "src/Handler.java", HANDLER), new JavaEventDataFileAnalyzer(), RepositoryAnalysisContext.empty());
@@ -185,9 +184,7 @@ class JdbcImpactAnalysisIT {
                 verifyCardAndDirectPaths(jdbc, analysis, source, http, "API_ENDPOINT", "src/Endpoint.java", Set.of("CALLS_HTTP"));
                 var otherConfig = input(source, "application.properties",
                         "spring.kafka.bootstrap-servers=other-broker.example:9092");
-                var otherCollector = properties.contextCollector();
-                otherCollector.add(otherConfig);
-                var otherContext = otherCollector.build();
+                var otherContext = pipeline.prepareContext(List.of(otherConfig));
                 write(files, source, otherConfig, properties, otherContext);
                 write(files, source, input(source, "src/Handler.java", HANDLER), new JavaEventDataFileAnalyzer(), otherContext);
                 publish(jdbc, mapper, projection, source);

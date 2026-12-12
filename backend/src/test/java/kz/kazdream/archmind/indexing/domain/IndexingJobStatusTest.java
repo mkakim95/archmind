@@ -13,6 +13,7 @@ class IndexingJobStatusTest {
         assertThat(IndexingJobStatus.RUNNING.canTransitionTo(IndexingJobStatus.COMPLETED)).isTrue();
         assertThat(IndexingJobStatus.RUNNING.canTransitionTo(IndexingJobStatus.RETRYABLE)).isTrue();
         assertThat(IndexingJobStatus.RUNNING.canTransitionTo(IndexingJobStatus.FAILED)).isTrue();
+        assertThat(IndexingJobStatus.RUNNING.canTransitionTo(IndexingJobStatus.SUPERSEDED)).isTrue();
         assertThat(IndexingJobStatus.RETRYABLE.canTransitionTo(IndexingJobStatus.RUNNING)).isTrue();
         assertThat(IndexingJobStatus.RETRYABLE.canTransitionTo(IndexingJobStatus.SUPERSEDED)).isTrue();
         assertThat(IndexingJobStatus.COMPLETED.canTransitionTo(IndexingJobStatus.RUNNING)).isFalse();

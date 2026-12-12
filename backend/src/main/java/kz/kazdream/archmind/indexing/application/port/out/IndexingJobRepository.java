@@ -12,6 +12,18 @@ import kz.kazdream.archmind.indexing.domain.IndexingProgress;
 
 public interface IndexingJobRepository {
 
+    /** Capture publication and queued work before a provider head lookup. */
+    record BranchPosition(UUID branchId, String head, String pending, long generation,
+                          String eventTarget, boolean knownTarget) {
+        public String tip() {
+            return pending == null ? head : pending;
+        }
+    }
+
+    BranchPosition observeBranch(UUID serviceId, String eventTarget);
+
+    boolean lockIfCurrent(UUID serviceId, BranchPosition observed);
+
     Acceptance accept(IndexingJobRequest request, Instant acceptedAt);
 
     Optional<IndexingJob> claimNext(Instant claimedAt, Instant staleBefore);

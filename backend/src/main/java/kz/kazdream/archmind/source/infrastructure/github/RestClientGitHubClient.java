@@ -20,6 +20,7 @@ import kz.kazdream.archmind.source.domain.SourceFileChange;
 import kz.kazdream.archmind.source.domain.SourceLinkFormats;
 import kz.kazdream.archmind.source.domain.SourceProject;
 import kz.kazdream.archmind.source.domain.SourceProvider;
+import kz.kazdream.archmind.source.infrastructure.GitTreeListing;
 import kz.kazdream.archmind.source.infrastructure.SourceProviderHttpExchange;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -37,6 +38,8 @@ public final class RestClientGitHubClient implements SourceRepositoryClient {
     private static final String RAW_CONTENT = "application/vnd.github.raw+json";
     private static final int PAGE_SIZE = 100;
     private static final int MAX_PAGES = 100;
+    // GitHub reports the entire file list on page one, capped independently of commit pagination.
+    private static final int COMPARE_FILE_LIMIT = 300;
 
     private final RestClient restClient;
     private final SourceProviderHttpExchange http;
@@ -105,6 +108,11 @@ public final class RestClientGitHubClient implements SourceRepositoryClient {
     @Override
     public List<SourceFileChange> compare(
             RepositoryCoordinates repository, String beforeSha, String afterSha) {
+        return compareWithCoverage(repository, beforeSha, afterSha).changes();
+    }
+
+    @Override
+    public Comparison compareWithCoverage(RepositoryCoordinates repository, String beforeSha, String afterSha) {
         RepositoryPath path = RepositoryPath.of(repository);
         List<SourceFileChange> result = new ArrayList<>();
         for (int page = 1; page <= MAX_PAGES; page++) {
@@ -116,21 +124,23 @@ public final class RestClientGitHubClient implements SourceRepositoryClient {
                             "compare GitHub commits");
             JsonNode files = body.path("files");
             if (files.isMissingNode() || files.isNull()) {
-                return List.copyOf(result);
+                return new Comparison(result, false);
             }
             if (!files.isArray()) {
                 throw malformed("GitHub diff response is not an array", null);
             }
-            int count = 0;
-            for (JsonNode file : files) {
-                result.add(mapChange(file));
-                count++;
+            files.forEach(file -> result.add(mapChange(file)));
+            if (beforeSha != null) {
+                boolean complete = beforeSha.equalsIgnoreCase(body.path("merge_base_commit").path("sha").asText(""))
+                        && !body.path("truncated").asBoolean(false)
+                        && files.size() < COMPARE_FILE_LIMIT;
+                return new Comparison(result, complete);
             }
-            if (count < PAGE_SIZE) {
-                return List.copyOf(result);
+            if (files.size() < PAGE_SIZE) {
+                return new Comparison(result, false);
             }
         }
-        throw malformed("GitHub pagination exceeded the safety limit", null);
+        return new Comparison(result, false);
     }
 
     @Override
@@ -146,25 +156,13 @@ public final class RestClientGitHubClient implements SourceRepositoryClient {
                         .toEntity(JsonNode.class),
                 SourceFailureType.INVALID_REQUEST,
                 "enumerate GitHub repository tree");
-        if (body.path("truncated").asBoolean(false)) {
+        if (!body.path("truncated").isBoolean() || body.path("truncated").asBoolean()) {
             throw malformed(
                     "GitHub repository tree is too large to enumerate in one commit-pinned response", null);
         }
-        JsonNode tree = body.path("tree");
-        if (!tree.isArray()) {
-            throw malformed("GitHub repository tree response is not an array", null);
-        }
-        List<String> result = new ArrayList<>();
-        for (JsonNode entry : tree) {
-            if ("blob".equals(entry.path("type").asText())) {
-                String filePath = entry.path("path").asText(null);
-                if (filePath == null || filePath.isBlank()) {
-                    throw malformed("GitHub repository tree entry has no path", null);
-                }
-                result.add(filePath);
-            }
-        }
-        return List.copyOf(result);
+        var listing = new GitTreeListing();
+        listing.addPage(body.path("tree"));
+        return listing.paths();
     }
 
     @Override
@@ -244,7 +242,8 @@ public final class RestClientGitHubClient implements SourceRepositoryClient {
                 case "added", "copied" -> new SourceFileChange(SourceChangeType.ADDED, filename, filename);
                 case "removed" -> new SourceFileChange(SourceChangeType.DELETED, filename, filename);
                 case "renamed" -> new SourceFileChange(SourceChangeType.RENAMED, previous, filename);
-                default -> new SourceFileChange(SourceChangeType.MODIFIED, filename, filename);
+                case "modified", "changed" -> new SourceFileChange(SourceChangeType.MODIFIED, filename, filename);
+                default -> throw malformed("Unknown GitHub diff status", null);
             };
         } catch (RuntimeException exception) {
             throw malformed("GitHub diff entry is incomplete", exception);

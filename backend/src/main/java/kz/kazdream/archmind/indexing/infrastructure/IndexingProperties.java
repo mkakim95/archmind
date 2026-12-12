@@ -2,7 +2,9 @@ package kz.kazdream.archmind.indexing.infrastructure;
 
 import java.time.Duration;
 import java.util.List;
+import kz.kazdream.archmind.indexing.application.port.out.SourceScopeClassifier.SourceRole;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.util.unit.DataSize;
 
 @ConfigurationProperties(prefix = "archmind.indexing")
@@ -60,9 +62,16 @@ public record IndexingProperties(
      * not the download.
      */
     public record Exclusions(
-            List<String> pathPatterns, List<String> extensions, DataSize maxFileSize) {
+            List<String> pathPatterns, List<String> extensions, DataSize maxFileSize,
+            List<ScopeOverride> scopeOverrides) {
 
+        public Exclusions(List<String> pathPatterns, List<String> extensions, DataSize maxFileSize) {
+            this(pathPatterns, extensions, maxFileSize, List.of());
+        }
+
+        @ConstructorBinding
         public Exclusions {
+            scopeOverrides = scopeOverrides == null ? List.of() : List.copyOf(scopeOverrides);
             pathPatterns = pathPatterns == null ? List.of() : List.copyOf(pathPatterns);
             extensions = extensions == null ? List.of() : List.copyOf(extensions);
             if (maxFileSize != null && maxFileSize.isNegative()) {
@@ -71,7 +80,7 @@ public record IndexingProperties(
             }
         }
 
-        /** Indexes every file of a commit, whatever its path or size. */
+        /** No explicit exclusions or overrides. Adapter scope classification still applies. */
         public static Exclusions none() {
             return new Exclusions(List.of(), List.of(), null);
         }
@@ -82,16 +91,16 @@ public record IndexingProperties(
         }
     }
 
-    /**
-     * How many single-file failures a job absorbs before it gives up.
-     *
-     * <p>An analyzer that stumbles over one unusual file must not cancel the indexing of a whole
-     * repository, so a permanent per-file failure is counted and the run continues. A repository
-     * that fails wholesale is a different situation — a broken analyzer or the wrong content
-     * altogether — and is not worth finishing, so the run aborts once failures pass both bounds
-     * below. The floor keeps a small repository from aborting on its first bad file; the ratio
-     * keeps a large one from indexing thousands of failures.
-     */
+    public record ScopeOverride(String pattern, SourceRole role) {
+        public ScopeOverride {
+            if (pattern == null || pattern.isBlank() || role == null) {
+                throw new IllegalArgumentException("A source scope override requires a pattern and role");
+            }
+            pattern = pattern.strip();
+        }
+    }
+
+    /** Early abort thresholds only. Even one failed required input prevents publication. */
     public record FileFailureTolerance(int minFailedFiles, double maxFailedFileRatio) {
 
         public FileFailureTolerance {

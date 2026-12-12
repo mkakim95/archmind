@@ -13,7 +13,7 @@ public enum IndexingJobStatus {
         return switch (this) {
             case ACCEPTED, RETRYABLE -> next == RUNNING || next == SUPERSEDED || next == CANCELLED;
             case RUNNING -> next == COMPLETED || next == RETRYABLE || next == FAILED
-                    || next == CANCELLED;
+                    || next == CANCELLED || next == SUPERSEDED;
             case COMPLETED, FAILED, SUPERSEDED, CANCELLED -> false;
         };
     }
