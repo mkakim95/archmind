@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import kz.kazdream.archmind.llm.EmbeddingProperties;
+import kz.kazdream.archmind.llm.application.port.out.EmbeddingModelException;
 import kz.kazdream.archmind.llm.application.port.out.EmbeddingModelPort;
 import kz.kazdream.archmind.linking.domain.PathAvailability;
 import kz.kazdream.archmind.linking.domain.ProjectionAvailability;
@@ -58,6 +59,27 @@ class HybridRetrievalServiceTest {
         assertThat(intent.getValue().identifier()).isEqualTo("resource.changed");
         verify(model, never()).embed(any());
         verify(queries, never()).searchText(any(), any(), any(Integer.class));
+    }
+
+    @Test
+    void keepsLexicalContentAndEvidenceWhenQueryEmbeddingTimesOut() {
+        RetrievalQueryPort queries = mock(RetrievalQueryPort.class);
+        EmbeddingModelPort model = mock(EmbeddingModelPort.class);
+        var chunk = candidate("chunk:1", RetrievalResultType.TEXT_MATCH, 0.8, "resource excerpt");
+        when(queries.searchText(any(), any(), any(Integer.class))).thenReturn(List.of(chunk));
+        when(model.embed(List.of("explain resource processing")))
+                .thenThrow(new EmbeddingModelException("timeout", true));
+        var service = new HybridRetrievalServiceTestBuilder(queries, model, properties(true)).build();
+
+        var response = service.retrieve(RetrievalRequest.defaults("explain resource processing", Set.of(SERVICE_ID)));
+
+        assertThat(response.results()).singleElement().satisfies(result -> {
+            assertThat(result.type()).isEqualTo(RetrievalResultType.TEXT_MATCH);
+            assertThat(result.content()).isEqualTo("resource excerpt");
+            assertThat(result.evidence()).containsExactlyElementsOf(chunk.evidence());
+        });
+        verify(model).embed(List.of("explain resource processing"));
+        verify(queries, never()).searchSemantic(any(), any(), any(Integer.class));
     }
 
     @Test

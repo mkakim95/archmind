@@ -15,8 +15,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 /**
- * Searches indexed code chunks lexically and by embedding distance. Both queries only see chunks
- * whose embedding is ready for the approved model and still matches the stored content hash.
+ * Searches published chunks by text or embedding distance. Only semantic search requires a ready
+ * embedding for the approved model that matches the stored content hash.
  */
 @Component
 final class ChunkRetrievalQueries {
@@ -58,11 +58,6 @@ final class ChunkRetrievalQueries {
                         JOIN indexed_file file ON file.id = chunk.indexed_file_id
                         JOIN registered_service service ON service.id = chunk.service_id
                         JOIN service_catalog_entry catalog ON catalog.service_id = chunk.service_id
-                        JOIN chunk_embedding embedding
-                          ON embedding.chunk_id = chunk.id
-                         AND embedding.model_identifier = :modelIdentifier
-                         AND embedding.status = 'READY'
-                         AND embedding.source_content_hash = chunk.content_hash
                         WHERE chunk.service_id IN (:serviceIds)
                           AND service.status = 'ACTIVE'
                           AND catalog.last_indexing_status = 'SUCCEEDED'
@@ -72,7 +67,6 @@ final class ChunkRetrievalQueries {
                         """)
                 .param("serviceIds", serviceIds)
                 .param("searchQuery", RetrievalSearchQuery.of(query))
-                .param("modelIdentifier", EmbeddingProperties.APPROVED_MODEL)
                 .param("limit", limit)
                 .query(CHUNK_MAPPER)
                 .list();
